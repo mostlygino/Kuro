@@ -82,7 +82,7 @@ piece of Wi-Fi that macOS now treats as location data.
     <td align="center" width="16%"><h2>19</h2>native programs</td>
     <td align="center" width="16%"><h2>24</h2>plugins</td>
     <td align="center" width="16%"><h2>60 fps</h2>every animation</td>
-    <td align="center" width="16%"><h2>11</h2>services recognised</td>
+    <td align="center" width="16%"><h2>12</h2>services recognised</td>
     <td align="center" width="16%"><h2>28</h2>golden images</td>
   </tr>
 </table>
@@ -110,7 +110,7 @@ right-click opens its card.
 | **Claude usage** | the five-hour session, which the burst is drawn from, and the week | opens the card |
 | **Tailscale** | on or off since when, tailnet, address, and the exit node with a row that turns it on or off | connect / disconnect |
 | **Wi-Fi** | network and how long you have been on it, an internet check, signal and noise, band, channel, rate, security, address, router | Wi-Fi on / off |
-| **Vitals** | how busy the processor is, memory used and its pressure, the busiest app, and a row into the Vitals app for temperatures, GPU and disks | opens Vitals |
+| **Vitals** | how busy the processor is, memory used and its pressure, the busiest app, and a row into [Mole](https://github.com/tw93/Mole) for temperatures, GPU and disks | opens Mole |
 | **Battery** | charge, on battery or on power since when, draw in watts, time left, health | opens the card |
 | **OrbStack** | only what is running, each VM and Compose project (the name opens its site, the state stops it), and Quit all | opens the card |
 | **Now Playing** | previous, play/pause, next, shuffle and repeat | play / pause, from silence too |
@@ -168,9 +168,10 @@ PNG the bar shows; `docs/make_states.py` rebuilds the sheet from them.
   green, yellow, orange, red maxed out, and red whatever the processor when
   memory pressure is critical. It stays still; when the load changes it hops,
   a small rise and a springy landing, as its colour eases round the colour
-  wheel. While the Vitals app is not running it dies: it shivers, drains to
-  grey and gets crosses for eyes, and hops back to life when Vitals starts.
-  The numbers are read directly; right-click opens Vitals itself.
+  wheel. While Mole is not running it dies: it shivers, drains to grey and
+  gets crosses for eyes, and hops back to life when Mole starts. The numbers
+  are read directly; right-click opens Mole itself (`MONITOR_APP` and
+  `MONITOR_ID` point it at another app).
 - **OrbStack** is an orb that lights up purple with a ripple when anything
   starts.
 - **The void** is what an empty screen shows: a black hole, its accretion ring
@@ -191,8 +192,8 @@ The pill knows what is playing, not only that something is.
 - **Podcasts** get six bars that move to the voice itself, from a Core Audio
   tap on the playing app, in Spotify and Apple Podcasts alike.
 - **Browser tabs** are recognised by asking the browser which tab is playing:
-  eleven services wear their own mark, from YouTube and Netflix to SoundCloud
-  and Apple Music on the web. Dia, Arc, Safari and the Chrome family can be
+  twelve services wear their own mark, from YouTube and Netflix to SoundCloud,
+  Tidal and Apple Music on the web. Dia, Arc, Safari and the Chrome family can be
   asked; Firefox cannot, and keeps a good guess.
 - **Video apps** show their own app icon, and calls in Teams, Zoom and
   FaceTime a call icon
@@ -233,7 +234,10 @@ The main screen comes first and the rest follow left to right. Plug a screen in
 or out and every workspace moves to where it now belongs; open a new one and it
 appears on its own screen; move one by hand with
 <kbd>⌥</kbd>&nbsp;<kbd>⇧</kbd>&nbsp;<kbd>⌘</kbd> and an arrow and it stays put
-until the screens change again.
+until the screens change again. With one or two screens AeroSpace itself makes
+each workspace on its own screen the moment you ask for it, so ⌘7 opens 7 on
+the second screen from the first press. With three or four, that two-screen
+rule still pins 6 to 10 to the second screen and pulls against the split above.
 
 On the bar, each screen shows its own workspaces. Switching, the chip shrinks
 away on one digit and springs up on the next, before the bar has asked
@@ -281,18 +285,18 @@ did not work. Every one of these was measured before it was fixed.
 | A drawn animation queued in the tween engine outlived what replaced it: switch back from an empty screen quickly and the void's remaining frames landed over the app's icon | Anything that writes an animated property goes through the engine too, where a new request for a property cancels what is still queued for it | The latest intent always wins |
 | 60 fps is not free: every frame swap redraws the whole bar | Measured it, SketchyBar at **7% CPU at 24 fps and 17.5% at 60** while something plays, and spent it only where the eye is: the record and the podcast bars run at 60, the slow breathing marks stay at 24 | Smooth where it shows, cheap where it does not |
 | macOS 26 locks down Now Playing and never sends `media_change` | `mediawatch` on `media-control`'s stream, with a Core Audio process tap for a real waveform, shipped as a signed app bundle so the audio permission survives rebuilds | A player pill that knows music, podcasts, video and calls apart |
-| A browser's media session never says which site is playing, so Netflix, Twitch and Disney+ all wore the YouTube mark | `mediaservice.swift` asks the browser over AppleScript for its tabs, finds the playing one by title (or the one streaming tab, since Netflix keeps its tab title to itself) and reads the service off the host, once per track, in the background | Eleven services with their own mark, and video apps with their own icon |
+| A browser's media session never says which site is playing, so Netflix, Twitch and Disney+ all wore the YouTube mark | `mediaservice.swift` asks the browser over AppleScript for its tabs, finds the playing one by title (or the one streaming tab, since Netflix and Tidal keep their tab titles to themselves) and reads the service off the host, once per track, in the background | Twelve services with their own mark, and video apps with their own icon |
 | Long song titles ran into the MacBook notch: the title was fitted by a character count, and a count cannot promise a width (a W is three times an i) | `mediafit.swift` measures title and artist in the bar's own font and fits them to the real room, re-fitting whenever the workspace pill changes width | Titles always fit |
 | The cover was drawn at 1x from when both screens were 1x, the one soft thing on a Retina bar, and 150 frames of it at 60 fps took 287 ms on the queue that runs the track-change animation | Drawn at 2x and rendered in parallel, every frame on its own core | **21 ms** for a real cover, sharp on every screen |
 | AeroSpace crashed on monitor changes with three screens (upstream issue #506: `Monitor.activeWorkspace` recursing until the stack ran out), and fourteen bar scripts were each asking it questions right in the middle of the reconfiguration | One sync script that waits for the displays to settle and asks one question at a time, plus a launchd agent that restarts AeroSpace after a crash but not after a quit | From about twenty concurrent calls per monitor change to a handful in sequence; a crash is back in **1 s** |
-| Workspace numbers should belong to screens, and AeroSpace's force-assignment cannot express a split that depends on how many screens there are | The same sync script shares 1 to 10 out across the screens after they settle, and places new workspaces as they appear | One screen 1 to 10, two 1 to 5 and 6 to 10, and so on, tested against a stand-in AeroSpace for one to four screens |
+| Workspace numbers should belong to screens, and AeroSpace's force-assignment cannot express a split that depends on how many screens there are | The same sync script shares 1 to 10 out across the screens after they settle, tested against a stand-in AeroSpace for one to four screens. It never moves a workspace that is on screen, so a new 7 used to open on the main screen and stay there; AeroSpace's force-assignment now pins 1 to 5 to the main screen and 6 to 10 to the second, so it opens there from the start | One screen 1 to 10, two 1 to 5 and 6 to 10 from the first keypress |
 | Since macOS 14 the Wi-Fi network's name is location data: CoreWLAN answers nil, and `ipconfig`, `scutil` and `system_profiler` all print `<redacted>` | `wifiinfo`, a CoreWLAN probe shipped as a signed app bundle with a Location usage description and the location entitlement Hardened Runtime demands, launched through LaunchServices so macOS checks the permission against the bundle rather than against SketchyBar | Signal, noise, rate, channel, security and the network's name in **0.1 s**, where `system_profiler` took 5.8 s and still redacted the name |
 | The Claude badge went red after eight idle hours: the sign-in token had expired, and `claude auth status`, the obvious way to make Claude Code renew it, never does | On an expired token the badge asks Claude Code for one word from Haiku in safe mode, so Claude Code renews its own credential; nothing here ever writes to the keychain | Renewed in about **3 s** with the smallest request there is, at most every 10 minutes |
 | The usage endpoint rate-limits hard (HTTP 429) and one bad poll blanked the badge | Keep the last reading, restore it from disk after a reload, show the error mark only when it is genuinely stale | A badge that is never missing and never lies |
 | The pill had to glide between a title and the silence's music note, 332pt down to 44, and SketchyBar cannot animate an item's width; worse, `width=dynamic` lands a frame after the rest of a change, and that frame measured **437pt** for a pill settling at 332 | Walk an explicit width at 60 fps with the title emptied (a set title holds its rect even at zero alpha), aimed at a width model fitted to the bar: glyph-path bounds rounded up, plus constants measured on seven real layouts. The title keeps an explicit width from then on, so there is no late frame to show | Stop and start in one glide, the capsule never jumping, sampled frame by frame |
 | Marks rendered at 1x smeared on a Retina panel | Every renderer draws at two pixels per displayed point; stills are **SHA-256 golden images**, checked in under a second | 28 states that cannot silently change |
 | Fixed-width items do not reserve their padding, so spacing drifted | Measured SketchyBar's real geometry and derived every padding from a single `ITEM_GAP`, re-measured on the bar whenever a mark changes shape | One 16 pt gap everywhere, from one number |
-| The real macOS menu bar slid down over the bar on every brush of the top edge, greying the bar out under it and shutting any open card, and no setting keeps it hidden: "automatically hide" only hides it until the pointer touches the top | Measured the reveal: a strip about **6pt** deep, and the pointer in it for **60 to 120ms**. Pushing the pointer back out lost to a hand still pushing up, so `topguard` taps mouse events where they enter the system and never lets one land in that strip; a screen with another above it keeps its edge open | The menu bar never comes down; the pointer stops at the top like at a side |
+| The real macOS menu bar slid down over the bar on every brush of the top edge, greying the bar out under it and shutting any open card, and no setting keeps it hidden: "automatically hide" only hides it until the pointer touches the top | Measured the reveal: a strip about **6pt** deep, and the pointer in it for **60 to 120ms**. Pushing the pointer back out lost to a hand still pushing up, so `topguard` taps mouse events where they enter the system and never lets one land in that strip; a screen with another above it keeps its edge open. While it is hidden, macOS keeps an invisible catcher window over the top 39pt, so a click on a badge brought the menu bar down anyway; `topguard` moves those clicks to 40pt, still inside the same pill | The menu bar never comes down, not even when you click the bar; the pointer stops at the top like at a side |
 | Closing Notification Center from the clock flashed it shut and open again, because the click that closes it also ran the shortcut that opens it | `ncstate` reads the window list and the click only presses the shortcut when the panel is not on screen | One click opens, one click closes |
 | Quitting OrbStack relaunched it, twice over | Found both paths: an AppleScript `tell` that starts what it tells, and a CLI status call mid-shutdown | Quit stays quit |
 
@@ -351,8 +355,8 @@ flowchart LR
 | `batterymark` | 206 | Draws the battery ring, its bolt and the plug-in comet |
 | `monthmark` | 186 | Draws the clock card's month: ISO week numbers, today on a disc, this week on a band |
 | `wifiinfo` | 125 | Reads the Wi-Fi link through CoreWLAN, from a Location-authorised bundle |
-| `topguard` | 116 | Keeps the macOS menu bar from coming down: an event tap holds the pointer below each screen's top strip, with an optional opening at the top centre (`MENUBAR_REVEAL_WIDTH`) |
-| `Kuro.app` | 2038 | The setup and manager app (`app/`, SwiftUI): onboarding, badges with live previews, your keys, health, updates |
+| `topguard` | 157 | Keeps the macOS menu bar from coming down: an event tap holds the pointer below each screen's top strip, with an optional opening at the top centre (`MENUBAR_REVEAL_WIDTH`), and moves a click on the bar below the menu bar's invisible catcher |
+| `Kuro.app` | 2357 | The setup and manager app (`app/`, SwiftUI): onboarding, badges with live previews, window gaps, your keys, health, updates |
 | `tiler` | 321 | Window layouts on AeroSpace, per screen: Columns, Rows, Side, the overflow stacked (⌥⌘ 1, 2, 3, 0) |
 | `zorder` | 71 | Checks no pill's window is stacked over its badges, for the bar's self-heal |
 | `vitalsinfo` | 41 | Reads CPU ticks and memory the way Activity Monitor counts them |
@@ -371,10 +375,13 @@ on the way.
 </p>
 
 A native SwiftUI app sets Kuro up and keeps it that way. Setup goes from nothing
-installed to a running bar in eight steps, and every command it runs streams in a
+installed to a running bar in nine steps, and every command it runs streams in a
 console beside the step it belongs to, so nothing happens out of sight. Each
-step's ring closes as its command lands. The badge previews are drawn by the
-bar's own renderers, not pictures of them.
+step's ring closes as its command lands. Hiding the menu bar and the Dock are
+steps of their own, Permissions includes the browser Automation that Now
+Playing needs, and the last step, Keys to know, shows the handful of keys to
+start with. The badge previews are drawn by the bar's own renderers, not
+pictures of them.
 
 <table>
   <tr>
@@ -435,7 +442,7 @@ your browser for recognising what a tab is playing.
 The badges light up for what you have. Keep-awake, Wi-Fi, the battery and
 [Tailscale](https://tailscale.com) are there from the start (each hides itself
 when it does not apply); [OrbStack](https://orbstack.dev) and
-Vitals when those apps are installed. The
+Mole when those apps are installed. The
 [Claude Code](https://claude.com/claude-code) usage badge reads Claude Code's
 login from your keychain, so it is off until you switch it on. A badge that is
 off is never built at all: no item, no script, nothing polled.
@@ -457,8 +464,9 @@ script switches it on and off; see [`linux/omarchy`](linux/omarchy/README.md).
 ## Keys
 
 The bindings are Omarchy's, ported from Hyprland to AeroSpace with
-<kbd>⌘</kbd> standing in for the Super key. Windows keep 40 pt from every edge
-and the focused one wears a thin white border.
+<kbd>⌘</kbd> standing in for the Super key. Windows keep 40 pt from every edge,
+more at the top so they never slide under the bar, and the focused one wears a
+thin white border; the app's Window gaps pane changes the spacing.
 
 <p align="center">
   <a href="docs/KEYS.md"><img src="docs/keys.png" alt="The keybinding reference: a Mac keyboard lit under the Command layer" width="90%"></a>
@@ -472,6 +480,7 @@ and the focused one wears a thin white border.
 | <kbd>⌘</kbd>&nbsp;<kbd>⇥</kbd> &nbsp;·&nbsp; <kbd>⌥</kbd>&nbsp;<kbd>⇥</kbd> | Next workspace · next window |
 | <kbd>⌃</kbd>&nbsp;<kbd>⌘</kbd>&nbsp;<kbd>1</kbd>&nbsp;…&nbsp;<kbd>0</kbd> &nbsp;·&nbsp; <kbd>⌃</kbd>&nbsp;<kbd>⌘</kbd>&nbsp;<kbd>⇥</kbd> | Look in on an agent space · back to where you were |
 | <kbd>⌘</kbd>&nbsp;<kbd>T</kbd> &nbsp;·&nbsp; <kbd>⌘</kbd>&nbsp;<kbd>J</kbd> &nbsp;·&nbsp; <kbd>⌥</kbd>&nbsp;<kbd>⌘</kbd>&nbsp;<kbd>F</kbd> | Float or tile · flip the split · fullscreen |
+| <kbd>⌥</kbd>&nbsp;<kbd>⌘</kbd>&nbsp;<kbd>1</kbd>&nbsp;<kbd>2</kbd>&nbsp;<kbd>3</kbd> &nbsp;·&nbsp; <kbd>⌥</kbd>&nbsp;<kbd>⌘</kbd>&nbsp;<kbd>0</kbd> | A layout for this screen: Columns, Rows, Side (one window left, the rest stacked) · layouts off. Windows past the screen's panes stack in the last one |
 | <kbd>⇧</kbd>&nbsp;<kbd>⌘</kbd>&nbsp;<kbd>/</kbd> | The interactive reference |
 
 All 93 bindings are in [`docs/KEYS.md`](docs/KEYS.md): keycaps, the layers at a
