@@ -68,6 +68,8 @@ piece of Wi-Fi that macOS now treats as location data.
 - **Now Playing with a spinning record**: the cover turns at 60 fps for Spotify,
   Apple Music and music sites in the browser (Tidal, Spotify, Apple Music,
   YouTube Music, SoundCloud); 12 web services recognised in all.
+- **Your music service a right-click away**: set `MUSIC_URL` (say Tidal) and a
+  right-click on the disc opens it; with nothing playing the pill wears its mark.
 - **The vitals ghost**: one pixel ghost whose colour is how hard the Mac is
   working; click for the numbers, right-click for Mole.
 - **Window layouts per screen**: Columns, Rows or Side with ⌥⌘ 1, 2, 3; extra
@@ -138,7 +140,7 @@ right-click opens its card.
 | **Vitals** | how busy the processor is, memory used and its pressure, the busiest app, and a row into [Mole](https://github.com/tw93/Mole) for temperatures, GPU and disks | opens Mole |
 | **Battery** | charge, on battery or on power since when, draw in watts, time left, health | opens the card |
 | **OrbStack** | only what is running, each VM and Compose project (the name opens its site, the state stops it), and Quit all | opens the card |
-| **Now Playing** | previous, play/pause, next, shuffle and repeat | play / pause, from silence too |
+| **Now Playing** | previous, play/pause, next, shuffle and repeat | play / pause, from silence too; on the disc, your `MUSIC_URL` when set |
 | **Clock** | Notification Center | the date card: the day, the ISO week, the day of the year, the month drawn with its week numbers, and your calendar |
 
 <table>
@@ -236,7 +238,9 @@ The pill knows what is playing, not only that something is.
   than 30 seconds, the pill closes down to a music note in a capsule of its
   own: the system's `music.note` glyph, filled with the pink-to-red of Apple
   Music. It does not move; it only glows a little, once every eight seconds.
-  A right-click plays again.
+  A right-click plays again. Name your music service in `sketchybar/local.sh`
+  (`MUSIC_URL=https://tidal.com/`) and the silence wears that service's mark
+  instead, and a right-click on the disc opens the service in your browser.
 
 A new track lifts the old title away and brings the next one up under a cover
 that springs into place. Music stopping is one continuous movement: the words
@@ -526,7 +530,7 @@ always what the Mac does.
 | `~/.config/kuro/settings` | Which badges, what the clock opens, the menu bar opening. `key=value` lines, read (never run) by `colors.sh`, so only known keys of the right shape count. |
 | `~/.config/kuro/aerospace.local.toml` | Your own AeroSpace bindings and modes. `scripts/kuro-apply.sh` (and <kbd>⌥</kbd>&nbsp;<kbd>⌘</kbd>&nbsp;<kbd>C</kbd>) merges them into `~/.aerospace.toml`, checks the result with AeroSpace and rolls back if it is rejected. Plain bindings go into the main mode, tables at the end. |
 | `~/.config/kuro/gaps` | The window gaps you set in the app: `outer=` for the screen edges, `inner=` between windows. `scripts/kuro-apply.sh` shifts `aerospace.toml`'s `[gaps]` by the difference from its defaults, so an update never fights you. |
-| `sketchybar/local.sh` | The rest, as shell, never committed; it wins over the settings file. Created from `local.sh.example`: a signing identity so macOS remembers the watchers' permissions, what clicking the app name does, an SSH tunnel row for the Tailscale card. |
+| `sketchybar/local.sh` | The rest, as shell, never committed; it wins over the settings file. Created from `local.sh.example`: a signing identity so macOS remembers the watchers' permissions, what clicking the app name does, your music service (`MUSIC_URL`), an SSH tunnel row for the Tailscale card. |
 | `sketchybar/colors.sh` | Palette, fonts, pill sizes, the one gap used everywhere, card widths. |
 | `aerospace.toml` | Kuro's keybindings and gaps. Edit your own file above rather than this one, and `git pull` never fights you. |
 

@@ -200,6 +200,11 @@ export EMPTY_COLOR=0x998e8e93
 # What the clock card's calendar row opens. Calendar.app by default; point it
 # at a web calendar in local.sh if that is where your week lives.
 export CLOCK_CLICK="/usr/bin/open -a Calendar"
+# Your music service, if you name one in local.sh (MUSIC_URL=https://tidal.com/):
+# a right-click on the Now Playing disc opens it in your browser, and with
+# nothing playing the pill wears its mark instead of the music note, when
+# mediawatch knows the site. Unset, the right-click plays or pauses as before.
+export MUSIC_URL=""
 # The calendar row's "Open", in the focus blue the keys page uses for a way in.
 export CLOCK_ACCENT=0xff64d2ff
 

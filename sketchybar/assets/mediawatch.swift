@@ -1253,9 +1253,21 @@ func discCacheKey(artworkHash: String, source: MediaSource) -> String {
     case .call: return cachePrefix + "icon-v4-call"
     case .service(let service): return cachePrefix + "mark-v2-" + service.rawValue
     case .videoApp(let bundleID): return cachePrefix + "app-v1-" + bundleID
-    case .silence: return cachePrefix + "silence-v6"
+    case .silence: return cachePrefix + "silence-v6" + (silenceService.map { "-" + $0.rawValue } ?? "")
     }
 }
+
+/// The service whose mark the silence wears instead of the music note: the
+/// one at MUSIC_URL (colors.sh, set in local.sh), when its host is one
+/// mediaservice.swift knows as a music service. Unset, unknown or not https
+/// (sketchybarrc will not bake that into the right-click either), the note.
+func serviceForSilence(musicURL: String?) -> WebService? {
+    guard let musicURL, musicURL.hasPrefix("https://"),
+          let service = webService(forURL: musicURL), !service.isVideo
+    else { return nil }
+    return service
+}
+let silenceService = serviceForSilence(musicURL: ProcessInfo.processInfo.environment["MUSIC_URL"])
 
 func writeFrame(_ data: Data, to url: URL) throws {
     let fm = FileManager.default
@@ -1722,7 +1734,9 @@ func renderIconFrames(_ icon: SlotIcon, key: String) throws -> [URL] {
 func renderDiscFrames(image: CGImage?, key: String, source: MediaSource) throws -> [URL] {
     if let icon = slotIcon(for: source) { return try renderIconFrames(icon, key: key) }
     switch source {
-    case .silence: return try renderMarkFrames(key: key) { drawSilenceMark(into: $0, size: $1, phase: $2) }
+    case .silence:
+        if let service = silenceService { return try renderDiscFrames(image: nil, key: key, source: .service(service)) }
+        return try renderMarkFrames(key: key) { drawSilenceMark(into: $0, size: $1, phase: $2) }
     case .music: return try renderFrames(image: image, key: key)
     case .podcast: return try renderDiscWaveFrames(key: key)
     case .service(.tidal):
@@ -4208,6 +4222,14 @@ func selfTest() -> Int {
     serviceLock.lock()
     serviceAnswers.removeAll()
     serviceLock.unlock()
+    // MUSIC_URL: the silence wears that service's mark, and only a known one.
+    expect(serviceForSilence(musicURL: "https://tidal.com/") == .tidal, "MUSIC_URL on Tidal gives the silence Tidal's mark")
+    expect(serviceForSilence(musicURL: "https://open.spotify.com/") == .spotifyWeb, "and on Spotify, Spotify's")
+    expect(serviceForSilence(musicURL: nil) == nil && serviceForSilence(musicURL: "") == nil,
+           "no MUSIC_URL keeps the note")
+    expect(serviceForSilence(musicURL: "https://radio.example.com/") == nil, "an unknown site keeps the note")
+    expect(serviceForSilence(musicURL: "http://tidal.com/") == nil, "only https, as the right-click needs")
+    expect(serviceForSilence(musicURL: "https://tv.apple.com/") == nil, "a video service keeps the note")
     expect(
         classifySource(["bundleIdentifier": "com.microsoft.teams2"], artwork: squareArt)
             == .call,

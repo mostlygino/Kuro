@@ -40,7 +40,11 @@ case "$item" in
   caffeinate) exec "$PLUGINS/caffeinate.sh" toggle ;;
   tailscale)  exec "$PLUGINS/tailscale.sh" toggle ;;
   wifi)       exec "$PLUGINS/wifi.sh" toggle ;;
-  media_pill) exec /opt/homebrew/bin/media-control toggle-play-pause ;;
+  # The disc passes MUSIC_URL when one is set: your music service, opened with
+  # the system's open, never the agent `open` in ~/.local/bin.
+  media_pill)
+    [[ "$2" == https://* ]] && exec /usr/bin/open "$2"
+    exec /opt/homebrew/bin/media-control toggle-play-pause ;;
   vitals)     exec "$PLUGINS/vitals.sh" open ;;
   *)          toggle_card ;;
 esac

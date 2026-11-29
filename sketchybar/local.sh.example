@@ -8,6 +8,11 @@
 # What clicking the clock card's calendar row opens. Calendar.app by default.
 # export CLOCK_CLICK="/usr/bin/open 'https://calendar.example.com'"
 
+# Your music service. A right-click on the Now Playing disc opens it (instead of
+# play/pause), and with nothing playing the pill wears its mark instead of the
+# music note: Tidal, Spotify, Apple Music, YouTube Music, SoundCloud and more.
+# export MUSIC_URL="https://tidal.com/"
+
 # What clicking the app name beside the workspaces does. Nothing by default;
 # plugins/hyper_m.sh presses control-option-command-shift-M, for a launcher.
 # export FRONT_APP_CLICK="$HOME/.config/sketchybar/plugins/hyper_m.sh"

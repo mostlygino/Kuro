@@ -997,6 +997,10 @@ sketchybar --add item pill_gap left \
 # The slot has an explicit width, so the padding slides the cover rather than
 # widening the pill; the title's own padding moved up by the same 2 to keep the
 # gap between them.
+# A right-click on the disc opens MUSIC_URL (colors.sh) when one is set, and
+# only an https address of plain URL characters is baked into the click script.
+disc_click="$PLUGIN_DIR/card_click.sh media_pill"
+[[ "$MUSIC_URL" =~ '^https://[A-Za-z0-9._~:/?#=&%+-]+$' ]] && disc_click+=" '$MUSIC_URL'"
 sketchybar --add item media_disc left \
   --set media_disc \
     drawing=off \
@@ -1016,7 +1020,7 @@ sketchybar --add item media_disc left \
     background.image.scale="$MEDIA_DISC_SCALE" \
     background.image.corner_radius=12 \
     script="$PLUGIN_DIR/media_controls.sh" \
-    click_script="$PLUGIN_DIR/card_click.sh media_pill"
+    click_script="$disc_click"
 
 sketchybar --add item media_wave left \
   --set media_wave \
