@@ -377,10 +377,9 @@ on the way.
 A native SwiftUI app sets Kuro up and keeps it that way. Setup goes from nothing
 installed to a running bar in nine steps, and every command it runs streams in a
 console beside the step it belongs to, so nothing happens out of sight. Each
-step's ring closes as its command lands. Hiding the menu bar and the Dock are
-steps of their own, Permissions includes the browser Automation that Now
-Playing needs, and the last step, Keys to know, shows the handful of keys to
-start with. The badge previews are drawn by the bar's own renderers, not
+step's ring closes as its command lands. The Menu bar and Dock step hides both,
+Permissions includes the browser Automation that Now Playing needs, and the
+last step, Keys to know, lists the keys to learn first. The badge previews are drawn by the bar's own renderers, not
 pictures of them.
 
 <table>
@@ -442,7 +441,7 @@ your browser for recognising what a tab is playing.
 The badges light up for what you have. Keep-awake, Wi-Fi, the battery and
 [Tailscale](https://tailscale.com) are there from the start (each hides itself
 when it does not apply); [OrbStack](https://orbstack.dev) and
-Mole when those apps are installed. The
+Vitals when those apps are installed. The
 [Claude Code](https://claude.com/claude-code) usage badge reads Claude Code's
 login from your keychain, so it is off until you switch it on. A badge that is
 off is never built at all: no item, no script, nothing polled.
