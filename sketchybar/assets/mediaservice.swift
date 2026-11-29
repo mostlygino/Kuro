@@ -10,6 +10,8 @@
 // reads the service off the host. Once per track, off every queue that
 // matters, cached, and only for browsers that can answer: Dia, Arc, Safari and
 // the Chrome family. Firefox has no tab scripting and keeps the old guess.
+// A music site that sends a cover (Tidal, Spotify, Apple Music on the web)
+// spins it as a record like the desktop players; the mark is for the rest.
 //
 // A video app, Apple TV or IINA or VLC, gets its own app icon in the slot,
 // breathing like the other marks, instead of the anonymous record dot.

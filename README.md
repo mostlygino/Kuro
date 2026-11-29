@@ -24,6 +24,7 @@
 </p>
 
 <p align="center">
+  <a href="#what-you-get">What you get</a> ·
   <a href="#the-bar">The bar</a> ·
   <a href="#every-state-drawn">Every state</a> ·
   <a href="#now-playing">Now Playing</a> ·
@@ -57,6 +58,30 @@ carries on with its own Swift: four background watchers, seven renderers that
 draw every badge pixel by pixel, a 60 fps transition and tween engine, a Core
 Audio tap for a live waveform, and a Location-authorised probe for the one
 piece of Wi-Fi that macOS now treats as location data.
+
+## What you get
+
+<p align="center">
+  <img src="docs/bar-left.png" alt="The left end of the bar: workspace chips with the focused app, and Now Playing with the cover spinning as a record" width="90%">
+</p>
+
+- **Now Playing with a spinning record**: the cover turns at 60 fps for Spotify,
+  Apple Music and music sites in the browser (Tidal, Spotify, Apple Music,
+  YouTube Music, SoundCloud); 12 web services recognised in all.
+- **The vitals ghost**: one pixel ghost whose colour is how hard the Mac is
+  working; click for the numbers, right-click for Mole.
+- **Window layouts per screen**: Columns, Rows or Side with ⌥⌘ 1, 2, 3; extra
+  windows stack in the last pane.
+- **Workspaces that belong to screens**: 1 to 5 on the main screen, 6 to 10 on
+  the second, from the first keypress.
+- **topguard**: the macOS menu bar stays hidden when the pointer touches the
+  top of the screen.
+- **Clicks stay on the bar**: clicking a badge no longer brings the menu bar
+  down over it.
+- **Agent spaces**: windows that coding agents open go to hidden workspaces
+  F1 to F12, not onto yours.
+- **A setup and manager app**: nine steps from nothing to a running bar, then
+  switches for badges, gaps, keys and updates.
 
 <br>
 
@@ -192,9 +217,11 @@ The pill knows what is playing, not only that something is.
 - **Podcasts** get six bars that move to the voice itself, from a Core Audio
   tap on the playing app, in Spotify and Apple Podcasts alike.
 - **Browser tabs** are recognised by asking the browser which tab is playing:
-  twelve services wear their own mark, from YouTube and Netflix to SoundCloud,
-  Tidal and Apple Music on the web. Dia, Arc, Safari and the Chrome family can be
-  asked; Firefox cannot, and keeps a good guess.
+  twelve services are told apart, from YouTube and Netflix to SoundCloud,
+  Tidal and Apple Music on the web. A music site that sends a cover gets the
+  same spinning record as the desktop players; video sites, and music sites
+  without a cover, wear their own mark. Dia, Arc, Safari and the Chrome family
+  can be asked; Firefox cannot, and keeps a good guess.
 - **Video apps** show their own app icon, and calls in Teams, Zoom and
   FaceTime a call icon
   beside a meeting clock, `12:04 ~ Teams`, counting from when the call began.

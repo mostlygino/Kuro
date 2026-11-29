@@ -236,7 +236,8 @@ enum MediaSource: Equatable {
     // A meeting or call client holding the Now Playing session.
     case call
     // A browser tab on a service mediaservice.swift has recognised: Netflix,
-    // Twitch, Disney+ and the rest, each with a mark of its own.
+    // Twitch, Disney+ and the rest, each with a mark of its own. A music site
+    // that sends a cover is `.music` instead, so it spins (classifySource).
     case service(WebService)
     // A video app, drawn with its own app icon rather than the record dot.
     case videoApp(String)
@@ -3769,6 +3770,11 @@ func classifySource(_ payload: [String: Any], artwork: CGImage?) -> MediaSource 
         // confirmWebSource); until then the thumbnail's shape decides.
         let title = payload["title"] as? String ?? ""
         if case .some(.some(let service)) = knownService(bundleID: bundleID, title: title) {
+            // A music site with a cover (Tidal, Spotify, Apple Music, YouTube
+            // Music, SoundCloud on the web) gets the spinning record the
+            // desktop players get; its mark is for when there is no cover, and
+            // video sites keep theirs.
+            if !service.isVideo, artwork != nil, !wide { return .music }
             return .service(service)
         }
         return wide ? .youtube : .browser
@@ -4181,6 +4187,27 @@ func selfTest() -> Int {
         classifySource(["bundleIdentifier": "com.colliderli.iina"], artwork: wideArt)
             == .video,
         "a wide thumbnail from a native player is still a video frame")
+    // Once the browser has named the tab's service: a music site with a cover
+    // spins it like a desktop player, without one it keeps its mark, and a
+    // video site keeps its mark whatever the thumbnail.
+    serviceLock.lock()
+    serviceAnswers[serviceKey("company.thebrowser.dia", "Raadsel")] = .some(.tidal)
+    serviceAnswers[serviceKey("com.google.chrome", "Song")] = .some(.spotifyWeb)
+    serviceAnswers[serviceKey("company.thebrowser.dia", "Episode")] = .some(.netflix)
+    serviceLock.unlock()
+    let tidalTab: [String: Any] = ["bundleIdentifier": "company.thebrowser.dia", "title": "Raadsel"]
+    expect(classifySource(tidalTab, artwork: squareArt) == .music, "Tidal in a browser with a cover spins it")
+    expect(classifySource(tidalTab, artwork: nil) == .service(.tidal), "Tidal in a browser without a cover keeps its mark")
+    expect(
+        classifySource(["bundleIdentifier": "com.google.chrome", "title": "Song"], artwork: squareArt) == .music,
+        "any music site's cover spins, not only Tidal's")
+    expect(
+        classifySource(["bundleIdentifier": "company.thebrowser.dia", "title": "Episode"], artwork: squareArt)
+            == .service(.netflix),
+        "a video site keeps its mark")
+    serviceLock.lock()
+    serviceAnswers.removeAll()
+    serviceLock.unlock()
     expect(
         classifySource(["bundleIdentifier": "com.microsoft.teams2"], artwork: squareArt)
             == .call,
