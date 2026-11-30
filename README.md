@@ -83,6 +83,9 @@ piece of Wi-Fi that macOS now treats as location data.
   and one notice says "Claude switched to .com: .nl is out until 18:20". With
   `CLAUDE_AUTO_SWITCH=1`, running out in a terminal counts too: Kuro asks Clonk
   once to switch to the account with room, and you confirm it in Clonk.
+- **Clonk agents at a glance**: a robot and how many agents are busy, a pink dot
+  and how many wait for you; gone when neither. The card lists them, waiting
+  first, and a click opens that chat in Clonk.
 - **The vitals ghost**: one pixel ghost whose colour is how hard the Mac is
   working; click for the numbers, right-click for Mole.
 - **Window layouts per screen**: Columns, Rows or Side with ⌥⌘ 1, 2, 3; extra
