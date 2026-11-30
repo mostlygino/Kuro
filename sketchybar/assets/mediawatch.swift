@@ -3901,19 +3901,22 @@ func handleLine(_ line: String) {
     }
     scheduleApply(parsed.0, artwork: parsed.1)
     confirmSpotifySource(payload, drawn: parsed.0)
-    confirmWebSource(payload, drawn: parsed.0)
+    confirmWebSource(payload, drawn: parsed.0, artwork: parsed.1)
 }
 
 // The browser twin of confirmSpotifySource: the pill goes up with the guess,
 // the browser is asked which tab is playing, and a different answer re-parses
 // and re-commits, so the mark, the cache key and the frames move together.
-func confirmWebSource(_ payload: [String: Any], drawn: NowPlaying) {
+func confirmWebSource(_ payload: [String: Any], drawn: NowPlaying, artwork: CGImage?) {
     let bundleID = (payload["bundleIdentifier"] as? String ?? "").lowercased()
     let title = payload["title"] as? String ?? ""
     guard browserBundleIDs.contains(bundleID), !title.isEmpty,
           knownService(bundleID: bundleID, title: title) == nil
     else { return }
-    lookUpService(bundleID: bundleID, title: title) { _ in
+    // The artwork's shape, so the tab guess agrees with it: wide is video. No
+    // artwork yet is no shape, and then the guess may not lean either way.
+    let wide = artworkAspect(artwork).map { $0 >= videoAspectThreshold }
+    lookUpService(bundleID: bundleID, title: title, wide: wide) { _ in
         guard let corrected = parsePayload(payload), corrected.0.source != drawn.source,
               lastApplied?.title == drawn.title, lastApplied?.artist == drawn.artist
         else { return }

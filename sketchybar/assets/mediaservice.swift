@@ -67,7 +67,10 @@ func webService(forURL raw: String) -> WebService? {
 
 /// Picks the playing tab's service from `url\ttitle` lines. The tab whose title
 /// holds the track's title wins; failing that, the only tab on a known service.
-func serviceFromTabs(_ listing: String, playingTitle: String) -> WebService? {
+/// `wide` is the artwork's shape when known: a wide thumbnail is a video, square
+/// art is music. The last-resort guess below must agree with it, or a YouTube
+/// video whose tab had not named it yet was called Tidal (2026-11-30).
+func serviceFromTabs(_ listing: String, playingTitle: String, wide: Bool? = nil) -> WebService? {
     let tabs = listing.split(separator: "\n").compactMap { line -> (url: String, title: String)? in
         let parts = line.split(separator: "\t", maxSplits: 1, omittingEmptySubsequences: false)
         return parts.count == 2 ? (String(parts[0]), String(parts[1])) : nil
@@ -79,10 +82,14 @@ func serviceFromTabs(_ listing: String, playingTitle: String) -> WebService? {
        let service = webService(forURL: match.url) {
         return service
     }
+    // No tab names the track: from here on it is a guess, and a guess must fit
+    // the artwork's shape. A wide thumbnail is not Tidal, even when Tidal is the
+    // only site among the tabs that Kuro knows (2026-11-30).
     let known = Set(tabs.compactMap { webService(forURL: $0.url) })
+        .filter { service in wide.map { $0 == service.isVideo } ?? true }
     if known.count == 1 { return known.first }
-    // No tab names the track. The YouTube tab left open beside Tidal names its
-    // own video, so it is not the player; only the generic-title sites remain.
+    // The YouTube tab left open beside Tidal names its own video, so it is not
+    // the player; only the generic-title sites remain.
     let generic = known.filter(\.keepsGenericTitle)
     return generic.count == 1 ? generic.first : nil
 }
@@ -132,7 +139,8 @@ func knownService(bundleID: String, title: String) -> WebService?? {
 /// Asks the browser, off every queue that matters, and hands the answer back on
 /// applyQueue. Bounded to two seconds: a browser that hangs, or a permission
 /// prompt nobody answers, must not stall anything.
-func lookUpService(bundleID: String, title: String, then finish: @escaping (WebService?) -> Void) {
+func lookUpService(bundleID: String, title: String, wide: Bool? = nil,
+                   then finish: @escaping (WebService?) -> Void) {
     let key = serviceKey(bundleID, title)
     serviceLock.lock()
     let claimed = serviceAnswers[key] == nil && !serviceLookupsInFlight.contains(key)
@@ -156,7 +164,7 @@ func lookUpService(bundleID: String, title: String, then finish: @escaping (WebS
             }
             if done.wait(timeout: deadline) == .timedOut { task.terminate() }
         }
-        let service = serviceFromTabs(listing, playingTitle: title)
+        let service = serviceFromTabs(listing, playingTitle: title, wide: wide)
         serviceLock.lock()
         serviceLookupsInFlight.remove(key)
         if serviceAnswers.count > 64 { serviceAnswers.removeAll() }
@@ -337,6 +345,18 @@ func serviceSelfTest(_ expect: (Bool, String) -> Void) {
                            playingTitle: "Raadsel") == .tidal, "tidal beside an unrelated youtube tab")
     expect(serviceFromTabs("https://www.netflix.com/watch/1\tNetflix\nhttps://tidal.com/\tTIDAL\n",
                            playingTitle: "Raadsel") == nil, "two generic-title sites and no match is no answer")
+    let youtubeBesideTidal = "https://www.youtube.com/watch?v=b\tYouTube\nhttps://tidal.com/album/1\tTIDAL\n"
+    expect(serviceFromTabs(youtubeBesideTidal, playingTitle: "Drake - Search & Rescue (Official Visualizer)",
+                           wide: true) == .youtube,
+           "a video whose tab has not named it yet is YouTube, never Tidal")
+    expect(serviceFromTabs(youtubeBesideTidal, playingTitle: "Raadsel", wide: false) == .tidal,
+           "square art beside an unnamed YouTube tab is still Tidal")
+    expect(serviceFromTabs("https://www.netflix.com/watch/1\tNetflix\nhttps://tidal.com/\tTIDAL\n",
+                           playingTitle: "Stranger Things", wide: true) == .netflix,
+           "the shape settles two generic-title sites")
+    expect(serviceFromTabs("https://tidal.com/album/1\tTIDAL\nhttps://example.com/\tA page\n",
+                           playingTitle: "Travis Scott - RELOCATE", wide: true) == nil,
+           "a video is never Tidal, even with Tidal the only known site open")
     expect(WebService.allCases.allSatisfy {
         $0 == .tidal || glyphMark(for: $0) != nil || symbolMark(for: $0) != nil || standInApp(for: $0) != nil
     }, "every service has a mark")
