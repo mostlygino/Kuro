@@ -15,8 +15,12 @@
 sketchybar --trigger claude_accounts 2>/dev/null
 
 zmodload zsh/datetime
-LAST="$HOME/.cache/sketchybar/claude-usage/last"
-[[ -f "$LAST" ]] && (( EPOCHSECONDS - $(stat -f %m "$LAST") < 30 )) && exit 0
+# When the usage last ran at all (both paths write it), not when it last
+# succeeded: the account switcher's path never writes `last`.
+TICK="$HOME/.cache/sketchybar/claude-usage/.tick"
+tick=0
+[[ -r "$TICK" ]] && tick=$(<"$TICK")
+[[ "$tick" == <-> ]] && (( EPOCHSECONDS - tick < 30 )) && exit 0
 # Through the item rather than straight at the script, so the reading carries
 # the item's environment: the live account's usage when the switcher is on.
 exec sketchybar --trigger claude_usage_now

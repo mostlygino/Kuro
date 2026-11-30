@@ -33,9 +33,18 @@ are laid out by a measured chain of ink margins (sketchybarrc), and a text item
 dropped into it landed on the next badge (2026-11-30).
 
 With the switcher on and Clonk running, the burst and the card's usage rows
-read the live account's usage from Clonk too (`usage.quotas`, live_usage below),
-so the pink row and the numbers above it are always the same account. Without
-Clonk, claude_usage.sh reads Claude Code's own login, as it always has.
+are the live account's, from Clonk (`usage.quotas`), and every reading is kept
+per account (USAGE_DIR). A reading is filed under an account only when Clonk
+named that account live both before and after asking, and the answer is newer
+than the ask; so account A's numbers are never shown while B is live. After a
+switch the burst shows B's last known reading in grey, or a dim grey burst
+when there is none, until B's own fresh reading arrives (`usage cached`, then
+`usage fresh`, run by claude_usage.sh). Without Clonk, claude_usage.sh reads
+Claude Code's own login, as it always has.
+
+A switch is seen within WATCH_EVERY seconds wherever it happened (the card,
+Clonk's window, Clonk's own failover): `refresh` runs that often, one local
+status call, and on a new live account it triggers claude_usage_now at once.
 
 New terminals follow the live account too, when ~/.config/kuro/claude-accounts
 maps each account to a Claude Code config folder (`email=/path`, one per line,
@@ -53,6 +62,7 @@ so. The card's terminals row is read back from that file.
 import datetime
 import fcntl
 import json
+import math
 import os
 import pathlib
 import re
@@ -71,7 +81,15 @@ ACCOUNT_ID = re.compile(r"[A-Za-z0-9_-]{1,80}")
 PLAIN_PATH = re.compile(r"/[A-Za-z0-9._/-]+")
 CACHE = pathlib.Path.home() / ".cache" / "sketchybar"
 LOCK = CACHE / "claude-accounts.lock"
-LAST_ACTIVE = CACHE / "claude-accounts-active"   # an account id, nothing else
+LAST_ACTIVE = CACHE / "claude-accounts-active"   # "<id> <since> <previous id>", nothing else
+USAGE_DIR = CACHE / "claude-usage" / "accounts"  # one reading per account id: percentages and resets
+ROWS_DIGEST = CACHE / "claude-accounts-rows"     # what the rows last said, so an idle watch sets nothing
+WATCH_EVERY = 10          # seconds; the acct1 row's update_freq in sketchybarrc
+STALE_AFTER = 1200        # as claude_usage.sh: older than this and nothing fresh is an error
+CLAUDE_ORANGE = "0xffd97757"
+LOW = "0xffff453a"
+STALE_GREY = "0xff8e8e93"     # the right account's reading, not fresh yet
+LOADING_GREY = "0x738e8e93"   # no reading for this account yet: a dim, neutral burst
 KURO = pathlib.Path.home() / ".config" / "kuro"
 ACCOUNT_DIRS = KURO / "claude-accounts"        # email=/config/folder, by hand
 TERMINAL_FILE = KURO / "claude-terminal.zsh"   # sourced by new shells, written here
@@ -171,25 +189,62 @@ def notify(line):
         pass
 
 
-def remember_active(status):
-    """Notice a change of live account once, then remember the new one (its id only)."""
+def finite(value, low=-1e15, high=1e15):
+    """A plain number inside sane bounds, or None: NaN, infinities and absurd
+    times from a tampered or odd answer never reach arithmetic or the screen."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    return float(value) if math.isfinite(value) and low <= value <= high else None
+
+
+def write_private(path, text):
+    """Write a small cache file by a fresh private name and a rename, so a link
+    planted at `path` is replaced, never written through."""
+    tmp = None
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        handle, tmp = tempfile.mkstemp(dir=path.parent, prefix="." + path.name + ".")
+        with os.fdopen(handle, "w", encoding="utf-8") as out:
+            out.write(text)
+        os.replace(tmp, path)
+        return True
+    except OSError:
+        if tmp:
+            try:
+                os.unlink(tmp)
+            except OSError:
+                pass
+        return False
+
+
+def read_active():
+    """(id, since, previous id) as last seen live; empty when never seen."""
+    try:
+        parts = LAST_ACTIVE.read_text(encoding="utf-8").split()
+    except (OSError, ValueError):
+        parts = []
+    current = parts[0] if parts and ACCOUNT_ID.fullmatch(parts[0]) else ""
+    since = int(parts[1]) if len(parts) > 1 and parts[1].isascii() and parts[1].isdigit() else 0
+    since = min(since, int(time.time()))   # a moment from the future would pin the view
+    previous = parts[2] if len(parts) > 2 and ACCOUNT_ID.fullmatch(parts[2]) else ""
+    return current, since, previous
+
+
+def remember_active(status, now=None):
+    """Notice a change of live account once and remember it with the moment it
+    was seen. True when the live account changed."""
     current = active_id(status, accounts_of(status))
     if not current:
-        return
-    try:
-        previous = LAST_ACTIVE.read_text(encoding="utf-8").strip()
-    except OSError:
-        previous = ""
+        return False
+    previous, _, _ = read_active()
     if current == previous:
-        return
+        return False
     line = switch_notice(previous, status)
-    try:
-        LAST_ACTIVE.parent.mkdir(parents=True, exist_ok=True)
-        LAST_ACTIVE.write_text(current + "\n", encoding="utf-8")
-    except OSError:
-        return  # without a memory, a notice would repeat on every refresh
+    if not write_private(LAST_ACTIVE, f"{current} {int(now or time.time())} {previous}\n"):
+        return False  # without a memory, a notice would repeat on every refresh
     if line:
         notify(line)
+    return True
 
 
 def clonk_running():
@@ -203,11 +258,15 @@ def clonk_running():
     return any(n.endswith("/Clonk.app/Contents/MacOS/clonk") for n in names.splitlines())
 
 
-def run_action(cli, action, payload=None):
+def run_action(cli, action, payload=None, timeout=None):
     argv = [cli, "action", "run", action, "--json"]
     if payload is not None:
         argv += ["--input", json.dumps(payload)]
-    done = subprocess.run(argv, capture_output=True, text=True, timeout=20,
+    # A status or usage ask is local and quick; only an account switch waits on
+    # a person answering in Clonk's window.
+    if timeout is None:
+        timeout = 20 if action == "accounts.claude_activate" else 6
+    done = subprocess.run(argv, capture_output=True, text=True, timeout=timeout,
                           stdin=subprocess.DEVNULL)
     if done.returncode != 0:
         raise RuntimeError(f"{action} exited {done.returncode}")
@@ -217,39 +276,178 @@ def run_action(cli, action, payload=None):
 
 def usage_from_quotas(output):
     """Clonk's `usage.quotas` answer for Claude, in the shape the usage endpoint
-    answers in ({"five_hour": {"utilization", "resets_at"}, "seven_day": ...}),
-    so claude_usage.sh draws the live account's usage the way it draws its own.
+    answers in ({"five_hour": {"utilization", "resets_at"}, "seven_day": ...}).
     None when Claude is not in it or not ok: the caller keeps its last reading."""
+    return quotas_reading(output)[0]
+
+
+def quotas_refused(output):
+    """Clonk answered for Claude and the answer is an error (a rate limit, a
+    signed-out login): asking again at once would only add to it."""
+    providers = output.get("providers") if isinstance(output, dict) else None
+    claude = next((p for p in providers or [] if isinstance(p, dict) and p.get("provider") == "claude"), None)
+    return bool(claude) and claude.get("status") not in (None, "ok")
+
+
+def quotas_reading(output):
+    """(usage, when Clonk fetched it in epoch ms) from `usage.quotas`, or (None, 0)."""
     providers = output.get("providers") if isinstance(output, dict) else None
     claude = next((p for p in providers or [] if isinstance(p, dict) and p.get("provider") == "claude"), None)
     if not claude or claude.get("status") != "ok" or claude.get("stale"):
-        return None
+        return None, 0
+    fetched = finite(claude.get("fetchedAt"), 0, 1e14) or 0
     usage = {}
     for window in claude.get("windows") or []:
-        if not isinstance(window, dict) or not isinstance(window.get("usedPct"), (int, float)):
+        if not isinstance(window, dict) or finite(window.get("usedPct"), 0, 1000) is None:
             continue
         key = {"5h": "five_hour", "weekly": "seven_day"}.get(str(window.get("label", "")).lower())
         if not key:
             continue
-        resets = window.get("resetsAt")
+        resets = finite(window.get("resetsAt"), 0, 1e14)
         usage[key] = {
             "utilization": float(window["usedPct"]),
             "resets_at": (datetime.datetime.fromtimestamp(resets / 1000, datetime.timezone.utc).isoformat()
-                          if isinstance(resets, (int, float)) else None),
+                          if resets else None),
         }
     # Both windows or nothing: a missing week would read as 0% used, and a
     # spent week is what turns the burst into its blocked cross.
-    return usage if {"five_hour", "seven_day"} <= usage.keys() else None
+    return (usage, fetched) if {"five_hour", "seven_day"} <= usage.keys() else (None, 0)
 
 
-def live_usage(cli):
-    """The live account's usage, from Clonk, or None to fall back."""
-    if not PLAIN_PATH.fullmatch(cli or "") or not os.access(cli, os.X_OK) or not clonk_running():
-        return None
+# --- Usage per account -------------------------------------------------------
+
+def reset_epoch(window):
     try:
-        return usage_from_quotas(run_action(cli, "usage.quotas", {"providers": ["claude"]}))
-    except Exception:   # an odd answer (an absurd reset time included) is no reading
-        return None
+        return int(datetime.datetime.fromisoformat(window.get("resets_at")).timestamp())
+    except (TypeError, ValueError, OverflowError, OSError, AttributeError):
+        return 0
+
+
+def used_in(usage, key, now):
+    """Percent used of a window, 0 once its reset has passed: a reading kept
+    from before the reset is void for that window, not still spent."""
+    window = usage.get(key) if isinstance(usage, dict) else None
+    if not isinstance(window, dict):
+        return 0.0
+    reset = reset_epoch(window)
+    if reset and reset <= now:
+        return 0.0
+    value = finite(window.get("utilization"), 0, 1000)
+    return value if value is not None else 0.0
+
+
+def burst_key(usage, now, stale=False):
+    """What the burst draws: "loading", "blocked", or "<percent left> <colour>".
+    A stale reading keeps its rays and goes grey; none at all is a dim, full,
+    neutral burst, never another account's shape or colour."""
+    if not usage:
+        return f"100 {LOADING_GREY}"
+    if used_in(usage, "seven_day", now) >= 100:
+        return "blocked"
+    left = round(max(0.0, min(100.0, 100.0 - used_in(usage, "five_hour", now))))
+    return f"{left} {STALE_GREY if stale else (LOW if left <= 10 else CLAUDE_ORANGE)}"
+
+
+def clock(epoch, now):
+    """A reset time in local terms, the day only when it is not today."""
+    if not epoch:
+        return "unknown"
+    moment = datetime.datetime.fromtimestamp(epoch + 30).astimezone()
+    today = datetime.datetime.fromtimestamp(now).astimezone().date()
+    return moment.strftime("%H:%M" if moment.date() == today else "%a %H:%M")
+
+
+def usage_rows(usage, now, stale=False):
+    """The card's Session and Week rows, as claude_usage.sh writes them."""
+    out = []
+    for item, name, key in (("claude.session", "Session", "five_hour"), ("claude.week", "Week", "seven_day")):
+        if not usage:
+            out.append((item, name, "updating", MUTED))
+            continue
+        colour = MUTED if stale else (CLAUDE_ORANGE if key == "five_hour" else TEXT)
+        window = usage.get(key)
+        reset = reset_epoch(window) if isinstance(window, dict) else 0
+        if reset and reset <= now:
+            reset = 0
+        out.append((item, f"{name}  \u00b7  resets {clock(reset, now)}",
+                    f"{round(used_in(usage, key, now))}% used", colour))
+    return out
+
+
+def view_for(usage, fetched, since, now):
+    """"fresh", "stale" or "loading" for the live account's kept reading: fresh
+    only when it was read after the account went live and is not too old."""
+    if not usage:
+        return "loading"
+    return "fresh" if fetched >= since and now - fetched <= STALE_AFTER else "stale"
+
+
+def judge(before, after, live, usage, fetched_ms, previous_usage, since, now):
+    """"accept", "retry" or "reject" for one answer from Clonk.
+
+    Rejected when the live account moved while asking: the answer could be
+    either's. Retried when Clonk had nothing, when its reading was taken before
+    this account went live (Clonk's cache, still the old login), or, within two
+    minutes of a switch, when it is exactly what the account before last said."""
+    if before != live or after != live:
+        return "reject"
+    if not usage:
+        return "retry"
+    if fetched_ms / 1000 < since + 1:
+        return "retry"
+    if previous_usage is not None and usage == previous_usage and now - since < 120:
+        return "retry"
+    return "accept"
+
+
+def fetch_fresh(live, since, previous_usage, status_of, quotas, clock_now=time.time,
+                sleep=time.sleep, delays=(0, 1, 2, 4)):
+    """The live account's own fresh reading, (usage, fetched epoch) or None.
+
+    `status_of()` answers the live id, `quotas(force)` Clonk's usage answer. The
+    first ask takes Clonk's own minute-long cache; only a retry, for an answer
+    from before the switch, makes Clonk go to the provider. An error from the
+    provider (a rate limit) ends it: asking again at once would only add to it."""
+    for attempt, delay in enumerate(delays):
+        sleep(delay)
+        try:
+            before = status_of()
+            answer = quotas(attempt > 0)
+            after = status_of()
+        except Exception:
+            return None
+        if quotas_refused(answer):
+            return None
+        usage, fetched_ms = quotas_reading(answer)
+        verdict = judge(before, after, live, usage, fetched_ms, previous_usage, since, clock_now())
+        if verdict == "accept":
+            return usage, int(fetched_ms / 1000)
+        if verdict == "reject":
+            return None
+    return None
+
+
+def load_reading(account):
+    """(usage, fetched epoch) kept for an account, or (None, 0)."""
+    if not ACCOUNT_ID.fullmatch(account or ""):
+        return None, 0
+    path = USAGE_DIR / account
+    try:
+        if not path.is_file():   # never a pipe someone left there, which would hang the read
+            return None, 0
+        data = json.loads(path.read_text(encoding="utf-8"))
+        usage, fetched = data.get("usage"), finite(data.get("fetched"), 0, 1e11)
+        if not isinstance(usage, dict) or fetched is None:
+            return None, 0
+        return usage, int(min(fetched, time.time()))
+    except (OSError, ValueError, TypeError, AttributeError, RecursionError, OverflowError):
+        return None, 0
+
+
+def save_reading(account, usage, fetched):
+    if not ACCOUNT_ID.fullmatch(account or ""):
+        return
+    write_private(USAGE_DIR / account, json.dumps({"usage": usage, "fetched": int(fetched)}))
 
 
 def parse_account_dirs(text, home):
@@ -377,15 +575,100 @@ def sketchybar(args):
         pass
 
 
+def status_now(cli):
+    if not clonk_running():
+        return {}
+    try:
+        return run_action(cli, "accounts.claude_status")
+    except Exception:
+        return {}
+
+
+def live_id(cli):
+    status = status_now(cli)
+    return active_id(status, accounts_of(status))
+
+
+def row_args(rows_):
+    args = []
+    for item, context, value, colour in rows_:
+        args += ["--set", item, f"icon={context}", f"label={value}", f"label.color={colour}"]
+    return args
+
+
 def refresh(cli, plugin):
-    status = {}
-    if clonk_running():
-        try:
-            status = run_action(cli, "accounts.claude_status")
-        except (OSError, ValueError, TypeError, AttributeError, RuntimeError, subprocess.SubprocessError):
-            status = {}
+    """The watch: every WATCH_EVERY seconds. A new live account hands over to
+    claude_usage.sh at once, which redraws the rows, the card and the burst
+    together; otherwise only rows that changed are set."""
+    status = status_now(cli)
+    if remember_active(status):
+        sketchybar(["--trigger", "claude_usage_now"])
+        return
+    args = account_args(cli, plugin, status)
+    digest = json.dumps(args)
+    try:
+        if ROWS_DIGEST.read_text(encoding="utf-8") == digest:
+            return
+    except OSError:
+        pass
+    sketchybar(args)
+    write_private(ROWS_DIGEST, digest)
+
+
+def usage_phase(cli, plugin, phase, now=None):
+    """claude_usage.sh's half: `cached` puts up what is known for the live
+    account (rows, card, burst) in one go, `fresh` asks Clonk for its own
+    reading. Prints the burst's key, or NOCLONK, or nothing to leave it."""
+    now = now or time.time()
+    if not clonk_running():
+        print("NOCLONK")
+        return
+    try:
+        key = account_usage(cli, plugin, phase, now)
+    except Exception:
+        key = None   # a bug here keeps what is up; it never falls back to the other login
+    if key:
+        print(key)
+
+
+def account_usage(cli, plugin, phase, now):
+    """The burst's key, prefixed with the account it belongs to, or None to
+    leave the burst as it is."""
+    status = status_now(cli)
+    live = active_id(status, accounts_of(status))
+    if not live:
+        return None
+    remember_active(status, now)
+    current, since, previous = read_active()
+    if current != live:
+        since, previous = int(now), ""
+    usage, fetched = load_reading(live)
+    if phase == "fresh":
+        got = fetch_fresh(live, since, load_reading(previous)[0] if previous else None, lambda: live_id(cli),
+                          lambda force: run_action(cli, "usage.quotas",
+                                                   {"providers": ["claude"], **({"force": True} if force else {})}))
+        if not got:
+            # Nothing this account can be sure of. Its own last reading stays up
+            # (grey), or the dim burst, until that is too old to mean anything.
+            if (now - fetched if usage else now - since) > STALE_AFTER:
+                return f"{live} error"
+            return None
+        usage, fetched = got
+        save_reading(live, usage, fetched)
+        now = time.time()
+    view = view_for(usage, fetched, since, now)
+    args = row_args(usage_rows(usage, now, stale=view != "fresh"))
+    if phase == "cached":
+        accounts = account_args(cli, plugin, status)
+        args = accounts + args
+        write_private(ROWS_DIGEST, json.dumps(accounts))
+    sketchybar(args)
+    return f"{live} {burst_key(usage, now, stale=view != 'fresh')}"
+
+
+def account_args(cli, plugin, status):
+    """The account rows and the Terminals row, as one list of --set arguments."""
     found, _ = rows(status)
-    remember_active(status)
     try:
         terminals = sync_terminals(status)
     except Exception:   # the terminals row must never take the account rows down with it
@@ -408,18 +691,18 @@ def refresh(cli, plugin):
                  if target else "")
         args += ["--set", item, "drawing=on", f"icon={context}", f"label={value}",
                  f"label.color={colour}", f"click_script={click}"]
-    sketchybar(args)
+    return args
 
 
-def switch(cli, plugin, account_id):
+def activate(cli, account_id):
+    """Ask Clonk to make an account live; Clonk asks the person first. Whatever
+    the answer, the watch that runs next reads back which account is live."""
     if not ACCOUNT_ID.fullmatch(account_id) or not clonk_running():
-        return 1
+        return
     try:
         run_action(cli, "accounts.claude_activate", {"accountId": account_id})
-    except (OSError, ValueError, TypeError, AttributeError, RuntimeError, subprocess.SubprocessError):
-        pass  # refused in Clonk's window, or Clonk went away: the rows say which is live
-    refresh(cli, plugin)
-    return 0
+    except Exception:
+        pass  # refused in Clonk's window, or Clonk went away
 
 
 def self_test():
@@ -496,6 +779,94 @@ def self_test():
                                              "windows": [{"label": "5h", "usedPct": 1}]}]}) is None,
            "a session without its week is no reading")
 
+    # Switching: never one account's numbers while the other is live (fake data).
+    t0 = 1_800_000_000
+    iso = lambda s: datetime.datetime.fromtimestamp(s, datetime.timezone.utc).isoformat()
+    def quota(session, week, fetched_s):
+        return {"providers": [{"provider": "claude", "status": "ok", "fetchedAt": fetched_s * 1000, "windows": [
+            {"label": "5h", "usedPct": session, "resetsAt": (t0 + 9000) * 1000},
+            {"label": "Weekly", "usedPct": week, "resetsAt": (t0 + 400000) * 1000}]}]}
+    a_usage = quotas_reading(quota(100, 42, t0 - 50))[0]          # A: session spent
+    b_usage = quotas_reading(quota(30, 5, t0 - 900))[0]           # B: last seen 15 minutes ago
+    expect(burst_key(a_usage, t0) == f"0 {LOW}" and burst_key(b_usage, t0) == f"70 {CLAUDE_ORANGE}",
+           "a reading draws its own account's rays")
+
+    # A -> B with nothing kept for B: a dim neutral burst, not A's empty orange one.
+    expect(view_for(None, 0, t0, t0 + 1) == "loading" and burst_key(None, t0) == f"100 {LOADING_GREY}",
+           "A to B, B unknown: loading, never A's numbers")
+    expect(all(r[2] == "updating" and r[3] == MUTED for r in usage_rows(None, t0)), "and the card says updating")
+
+    # B -> A with A kept: A's own reading at once, grey, then fresh.
+    expect(view_for(a_usage, t0 - 50, t0, t0 + 1) == "stale"
+           and burst_key(a_usage, t0, stale=True) == f"0 {STALE_GREY}", "B to A: A's last reading at once, grey")
+    clock_ = iter(range(t0 + 1, t0 + 100))
+    live_seq = iter(["acc-a"] * 2)
+    got = fetch_fresh("acc-a", t0, b_usage, lambda: next(live_seq),
+                      lambda force: quota(96, 42, t0 + 1), clock_now=lambda: next(clock_), sleep=lambda s: None)
+    expect(got and got[0]["five_hour"]["utilization"] == 96.0
+           and view_for(got[0], got[1], t0, t0 + 2) == "fresh", "then A's fresh reading, in A's colour")
+
+    # Clonk not ready right after the switch: retried, then accepted.
+    answers = iter([quota(30, 5, t0 - 900), {"providers": []}, quota(12, 3, t0 + 5)])
+    clock_ = iter(range(t0 + 1, t0 + 100))
+    slept = []
+    got = fetch_fresh("acc-b", t0, a_usage, lambda: "acc-b", lambda force: next(answers),
+                      clock_now=lambda: next(clock_), sleep=slept.append)
+    expect(got and got[0]["five_hour"]["utilization"] == 12.0 and slept[:3] == [0, 1, 2],
+           "an old or empty answer is asked again, a bit later each time")
+    expect(judge("acc-b", "acc-b", "acc-b", a_usage, (t0 + 3) * 1000, a_usage, t0, t0 + 3) == "retry",
+           "right after a switch, the old account's exact numbers are Clonk still reading the old login")
+    expect(judge("acc-b", "acc-b", "acc-b", b_usage, (t0 - 4) * 1000, None, t0, t0 + 1) == "retry",
+           "a reading taken before the switch, even a few seconds before, is not the new account's")
+    expect(judge("acc-b", "acc-b", "acc-b", b_usage, (t0 + 600) * 1000, None, t0, t0 + 640) == "accept",
+           "long after a switch, Clonk's own cached minute is fine")
+    expect(fetch_fresh("acc-b", t0, None, lambda: "acc-b", lambda force: {"providers": []},
+                       clock_now=lambda: t0 + 1, sleep=lambda s: None) is None,
+           "nothing after the retries: no reading, the grey or dim burst stays")
+
+    # An error mid-switch: the live account moved while asking, the answer is nobody's.
+    live_seq = iter(["acc-a", "acc-b"])
+    expect(fetch_fresh("acc-a", t0, None, lambda: next(live_seq), lambda force: quota(50, 5, t0 + 2),
+                       clock_now=lambda: t0 + 2, sleep=lambda s: None) is None,
+           "a switch during the ask throws the answer away")
+    expect(judge("acc-a", "acc-a", "acc-b", b_usage, t0 * 1000, None, t0, t0) == "reject",
+           "an answer while another account is live is rejected")
+
+    # Clonk's own failover: A spent, B live. The same path as a hand switch.
+    failover = {"activeId": "acc-b", "accounts": [
+        {"id": "acc-a", "label": "me@w.example.com", "status": "limitReached", "quotaExhaustedUntil": (t0 + 3600) * 1000},
+        {"id": "acc-b", "label": "me@w.example.nl", "status": "active"}]}
+    expect(active_id(failover, accounts_of(failover)) == "acc-b"
+           and switch_notice("acc-a", failover, t0).startswith("Claude now runs on .nl: .com reached its limit"),
+           "auto-switch: B is live and the notice says why")
+    expect(view_for(b_usage, t0 - 900, t0, t0 + 1) == "stale", "and B's 15-minute-old reading shows grey until fresh")
+
+    # Only retries go to the provider, and a provider error ends the asking.
+    forced = []
+    answers = iter([quota(30, 5, t0 - 900), quota(12, 3, t0 + 5)])
+    fetch_fresh("acc-b", t0, None, lambda: "acc-b", lambda force: forced.append(force) or next(answers),
+                clock_now=lambda: t0 + 5, sleep=lambda s: None)
+    expect(forced == [False, True], "the first ask takes Clonk's cache, a retry forces")
+    calls = []
+    refused = {"providers": [{"provider": "claude", "status": "error", "error": "429", "windows": []}]}
+    expect(fetch_fresh("acc-b", t0, None, lambda: "acc-b", lambda force: calls.append(force) or refused,
+                       clock_now=lambda: t0 + 5, sleep=lambda s: None) is None and calls == [False],
+           "a rate limit is not asked again at once")
+    def boom(force):
+        raise RuntimeError("clonk gone")
+    expect(fetch_fresh("acc-b", t0, None, lambda: "acc-b", boom, clock_now=lambda: t0, sleep=lambda s: None) is None,
+           "Clonk failing mid-ask is no reading, not a crash")
+
+    # Odd or tampered numbers never reach the screen.
+    nan = {"providers": [{"provider": "claude", "status": "ok", "fetchedAt": float("inf"), "windows": [
+        {"label": "5h", "usedPct": float("nan"), "resetsAt": 1e20}, {"label": "Weekly", "usedPct": 5}]}]}
+    expect(quotas_reading(nan) == (None, 0), "NaN, infinity or an absurd time is no reading")
+    expect(burst_key({"five_hour": "x", "seven_day": None}, t0) == f"100 {CLAUDE_ORANGE}"
+           and usage_rows({"five_hour": "x"}, t0)[0][2] == "0% used", "a garbled kept reading does not crash")
+
+    # A reset that passed voids its window instead of keeping it spent.
+    expect(burst_key(a_usage, t0 + 9001) == f"100 {CLAUDE_ORANGE}", "a passed session reset reads full")
+
     # New terminals: a folder per account, pointed at only once signed in as it.
     home = pathlib.Path("/Users/me")
     dirs = parse_account_dirs("# mine\nMe@W.example.com = ~/.claude-com/\nme@w.example.nl=/Users/me/.claude\n"
@@ -542,20 +913,36 @@ def main(argv):
     plugin = str(pathlib.Path(__file__).resolve())
     if not PLAIN_PATH.fullmatch(cli) or not PLAIN_PATH.fullmatch(plugin) or not os.access(cli, os.X_OK):
         return 0
-    # One run at a time: a refresh finding another under way leaves it to that
-    # one, a switch waits for it, so an older answer never lands over a newer.
-    LOCK.parent.mkdir(parents=True, exist_ok=True)
-    lock = open(LOCK, "w")
+    if len(argv) == 3 and argv[1] == "switch":
+        # The switch itself waits on a person in Clonk's window, so it holds no
+        # lock; the watch that follows does.
+        activate(cli, argv[2])
+        argv = argv[:1] + ["refresh"]
+    # One run at a time, so an older answer never lands over a newer. The watch
+    # leaves it to a run under way; the usage phases wait at most three seconds
+    # and then leave the burst as it is.
     try:
-        fcntl.flock(lock, fcntl.LOCK_EX | (fcntl.LOCK_NB if argv[1:] == ["refresh"] else 0))
-    except BlockingIOError:
+        LOCK.parent.mkdir(parents=True, exist_ok=True)
+        lock = os.open(LOCK, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600)
+    except OSError:
         return 0
+    deadline = time.time() + (0 if argv[1:] == ["refresh"] else 3)
+    while True:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            break
+        except BlockingIOError:
+            if time.time() >= deadline:
+                return 0
+            time.sleep(0.2)
     if argv[1:] == ["refresh"]:
         refresh(cli, plugin)
         return 0
-    if len(argv) == 3 and argv[1] == "switch":
-        return switch(cli, plugin, argv[2])
-    print("usage: claude_accounts.py refresh | switch <id> | --self-test", file=sys.stderr)
+    if len(argv) == 3 and argv[1] == "usage" and argv[2] in ("cached", "fresh"):
+        usage_phase(cli, plugin, argv[2])
+        return 0
+    print("usage: claude_accounts.py refresh | switch <id> | usage cached|fresh | --self-test",
+          file=sys.stderr)
     return 2
 
 

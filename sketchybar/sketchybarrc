@@ -760,7 +760,11 @@ if badge_on claude && [[ -n "$claude_accounts_env" ]]; then
       label.padding_left=0 \
       label.padding_right="$CARD_TEXT_PAD" \
       background.drawing=off
+  # It is also the watch for a switch made anywhere (the card, Clonk's window,
+  # Clonk's own failover): every 10 s, card open or not, one local status call.
   sketchybar --set claude.acct1 \
+      updates=on \
+      update_freq=10 \
       script="CLAUDE_ACCOUNTS_CLI='$CLAUDE_ACCOUNTS_CLI' /usr/bin/python3 -I '$PLUGIN_DIR/claude_accounts.py' refresh" \
     --subscribe claude.acct1 claude_accounts
 fi

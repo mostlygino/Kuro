@@ -176,6 +176,42 @@ show() {
   fi
 }
 
+# With the account switcher on and Clonk running, the burst is the live
+# account's, and only ever that account's: plugins/claude_accounts.py keeps a
+# reading per account. `usage cached` puts up what is known for the live one at
+# once (its own last reading in grey, or a dim neutral burst when there is
+# none, the card and the account rows in the same redraw), `usage fresh` then
+# asks Clonk for that account's own reading and draws it in its colour. The
+# global `last` below is the other path's, and is never shown here: it does not
+# say whose it is (2026-11-30: a switch left the old account's numbers up).
+# The phases answer "<account> <key>", and the key is drawn only while that
+# account is still the live one (claude-accounts-active, kept by the watch): a
+# slow answer for A that lands after a switch to B is dropped, not drawn.
+# Anything but NOCLONK (Clonk not running) ends here, an empty answer included:
+# this path never falls back to Claude Code's login, which can be the other one.
+ACTIVE_FILE="${XDG_CACHE_HOME:-$HOME/.cache}/sketchybar/claude-accounts-active"
+show_key() {
+  local account="${1%% *}" key="${1#* }" live=""
+  [[ -r "$ACTIVE_FILE" ]] && read -r live _ < "$ACTIVE_FILE"
+  [[ -n "$live" && "$account" == "$live" ]] || return 0
+  case "$key" in
+    error) motion_show claude error render_mark "$CACHE_DIR" ;;
+    blocked) show blocked ;;
+    *) show "${key%% *}" "${key#* }" ;;
+  esac
+}
+if [[ -n "$CLAUDE_ACCOUNTS_CLI" ]]; then
+  accounts=(/usr/bin/python3 -I "${0:A:h}/claude_accounts.py")
+  key=$("${accounts[@]}" usage cached 2>"$error_sink")
+  if [[ "$key" != NOCLONK ]]; then
+    mkdir -p "$CACHE_DIR" && print -r -- "$EPOCHSECONDS" > "$CACHE_DIR/.tick"
+    [[ -n "$key" ]] && show_key "$key"
+    key=$("${accounts[@]}" usage fresh 2>"$error_sink")
+    [[ -n "$key" && "$key" != NOCLONK ]] && show_key "$key"
+    exit 0
+  fi
+fi
+
 # Put the last known reading up before anything else can fail. Three cases, in
 # the order they are decided:
 #
@@ -270,38 +306,7 @@ def fail(reason, code="HIDE"):
     print(code)
     raise SystemExit(0)
 
-# With the account switcher on (CLAUDE_ACCOUNTS_CLI, local.sh) and Clonk
-# running, the usage is the live account's, from Clonk, so the burst and the
-# pink row in the card are the same account. Claude Code's own login can be a
-# different one: on 2026-11-30 the burst showed .nl's spent session (100%, an
-# empty red burst) while Clonk ran on .com at 30%. No token is read on this path.
 usage = None
-if os.environ.get("CLAUDE_ACCOUNTS_CLI"):
-    sys.dont_write_bytecode = True   # no __pycache__ in the repo
-    sys.path.append(sys.argv[3])
-    try:
-        import claude_accounts
-        cli = os.environ["CLAUDE_ACCOUNTS_CLI"]
-        # A path the switcher would refuse means the switcher is off.
-        clonk_up = bool(claude_accounts.PLAIN_PATH.fullmatch(cli) and os.access(cli, os.X_OK)
-                        and claude_accounts.clonk_running())
-    except Exception:
-        clonk_up = False
-    if clonk_up:
-        try:
-            usage = claude_accounts.live_usage(os.environ["CLAUDE_ACCOUNTS_CLI"])
-        except Exception:
-            usage = None
-        if usage is None:
-            # Clonk is up but had no reading: keep the last one rather than draw
-            # Claude Code's login, which may be the other account. Touching
-            # `last` makes the card's 30-second limit hold for this too.
-            try:
-                os.utime(pathlib.Path(sys.argv[1]).parent / "last")
-            except OSError:
-                pass
-            fail("clonk: no usage reading for the live account")
-
 if usage is None:
     try:
         raw = subprocess.run(
