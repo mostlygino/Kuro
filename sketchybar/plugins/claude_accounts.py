@@ -42,6 +42,16 @@ when there is none, until B's own fresh reading arrives (`usage cached`, then
 `usage fresh`, run by claude_usage.sh). Without Clonk, claude_usage.sh reads
 Claude Code's own login, as it always has.
 
+With CLAUDE_AUTO_SWITCH=1 (local.sh) the watch also covers what Clonk's own
+failover does not: Clonk moves accounts only when one of its chats hits the
+limit, so terminals running out move nothing. When Kuro's own reading says the
+live account is out (session or week spent) and Clonk has not moved within
+AUTO_WAIT seconds, and another account has room, Kuro asks Clonk once
+(`accounts.claude_activate`, in the background) and posts a notice; Clonk's
+confirmation is the one click (Clonk cannot always-allow an Account action).
+Once per limit event: a denied or ignored ask is not repeated until the next
+limit or a switch, and asks are AUTO_COOLDOWN apart. Both out: nothing.
+
 A switch is seen within WATCH_EVERY seconds wherever it happened (the card,
 Clonk's window, Clonk's own failover): `refresh` runs that often, one local
 status call, and on a new live account it triggers claude_usage_now at once.
@@ -86,6 +96,9 @@ USAGE_DIR = CACHE / "claude-usage" / "accounts"  # one reading per account id: p
 ROWS_DIGEST = CACHE / "claude-accounts-rows"     # what each card row last showed (sketchybarrc clears it)
 MOTION = pathlib.Path(__file__).resolve().parent.parent / "assets" / "motionwatch"
 FADE_OUT, FADE_IN, RECOLOUR = 110, 200, 300   # ms: a row crossfades out, swaps, fades in
+AUTO_STATE = CACHE / "claude-auto-switch"   # the last limit event seen and asked about: ids and times only
+AUTO_WAIT = 30            # seconds Clonk gets to switch by itself first
+AUTO_COOLDOWN = 600       # seconds between two asks, whatever happens
 WATCH_EVERY = 10          # seconds; the acct1 row's update_freq in sketchybarrc
 STALE_AFTER = 1200        # as claude_usage.sh: older than this and nothing fresh is an error
 CLAUDE_ORANGE = "0xffd97757"
@@ -675,6 +688,103 @@ def refresh(cli, plugin):
         sketchybar(["--trigger", "claude_usage_now"])
         return
     show_rows(account_rows(cli, plugin, status))
+    try:
+        auto_switch(cli, status)
+    except Exception:
+        pass   # the switch is a convenience: it never takes the watch down
+
+
+def out_until(usage, now):
+    """When a spent account comes back (the later reset of a spent session or
+    week), or 0 when it is not out."""
+    spent = [reset_epoch(usage.get(key)) for key in ("five_hour", "seven_day")
+             if isinstance(usage, dict) and isinstance(usage.get(key), dict) and used_in(usage, key, now) >= 100]
+    return max(spent) if spent else 0
+
+
+def clean_state(state, now):
+    """Only the four known fields, times as sane numbers (0 when not), events as
+    text: a corrupt or edited state file can neither crash the watch nor skip
+    the wait or the cooldown."""
+    state = state if isinstance(state, dict) else {}
+    clean = {}
+    for key in ("out_event", "asked_event"):
+        if isinstance(state.get(key), str):
+            clean[key] = state[key]
+    for key in ("out_since", "asked_at"):
+        value = finite(state.get(key), 0, 1e11)
+        clean[key] = min(value, now) if value is not None else 0   # never from the future
+    if "out_event" not in clean:
+        clean.pop("out_since", None)
+    return clean
+
+
+def auto_switch_plan(status, readings, state, now):
+    """(account to ask Clonk for or None, the state to keep, the notice).
+
+    `readings` is {account id: (usage, fetched)}, Kuro's own. The live account
+    must be out by a reading taken while it was live and not too old; Clonk gets
+    AUTO_WAIT seconds to move first; one ask per limit event; AUTO_COOLDOWN
+    between asks; the account asked for must have room by Clonk and by Kuro."""
+    accounts = accounts_of(status)
+    live = active_id(status, accounts)
+    state = clean_state(state, now)
+    usage, fetched = readings.get(live, (None, 0))
+    if not live or not usage or now - fetched > STALE_AFTER:
+        return None, state, ""
+    until = out_until(usage, now)
+    if not until:
+        state.pop("out_event", None)
+        state.pop("out_since", None)
+        return None, state, ""
+    event = f"{live}:{until}"
+    if state.get("asked_event") == event:
+        return None, state, ""          # asked once already: denied or ignored, not again
+    if state.get("out_event") != event or "out_since" not in state:
+        state.update(out_event=event, out_since=now)
+    if now - state["out_since"] < AUTO_WAIT or now - state.get("asked_at", 0) < AUTO_COOLDOWN:
+        return None, state, ""
+    def has_room(account):
+        if account.get("status") == "limitReached":
+            return False
+        other, _ = readings.get(account["id"], (None, 0))
+        return not (other and out_until(other, now))
+    target = next((a for a in accounts if a["id"] != live and has_room(a)), None)
+    if not target:
+        return None, state, ""          # both out: nothing to switch to
+    labels = dict(zip([a["id"] for a in accounts], short_labels([str(a.get("label") or "") for a in accounts])))
+    plain = lambda s: "".join(c for c in s if c.isprintable())
+    notice = (f"Claude: {plain(labels[live])} is out until {clock(until, now)}, "
+              f"confirm the switch to {plain(labels[target['id']])} in Clonk")
+    state.update(asked_event=event, asked_at=now)
+    return target["id"], state, notice
+
+
+def auto_switch(cli, status):
+    """The watch's half of CLAUDE_AUTO_SWITCH: decide, re-check, ask once."""
+    if os.environ.get("CLAUDE_AUTO_SWITCH") != "1":
+        return
+    try:
+        loaded = json.loads(AUTO_STATE.read_text(encoding="utf-8"))
+    except (OSError, ValueError, RecursionError):
+        loaded = {}
+    readings = {a["id"]: load_reading(a["id"]) for a in accounts_of(status)}
+    target, state, notice = auto_switch_plan(status, readings, loaded, time.time())
+    if target and live_id(cli) != active_id(status, accounts_of(status)):
+        return                          # Clonk moved in the meantime: nothing to ask
+    # Runs under main()'s lock, so two ticks never decide at once.
+    if state != loaded and not write_private(AUTO_STATE, json.dumps(state)):
+        return                          # without a memory an ask could repeat
+    if not target:
+        return
+    notify(notice)
+    try:   # in the background: it waits on Gino's click in Clonk, the watch does not
+        subprocess.Popen([cli, "action", "run", "accounts.claude_activate", "--json",
+                          "--input", json.dumps({"accountId": target})],
+                         stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                         stderr=subprocess.DEVNULL, start_new_session=True)
+    except OSError:
+        pass
 
 
 def usage_phase(cli, plugin, phase, now=None):
@@ -954,12 +1064,55 @@ def self_test():
 
     # Auto-switch is Clonk's: Kuro only sees it, says it once, and never switches itself.
     import inspect
-    expect("activate(" not in inspect.getsource(refresh) and "activate(" not in inspect.getsource(account_usage),
-           "the watch and the usage path never ask Clonk to switch")
+    expect("claude_activate" not in inspect.getsource(account_usage)
+           and 'os.environ.get("CLAUDE_AUTO_SWITCH") != "1"' in inspect.getsource(auto_switch),
+           "the usage path never asks Clonk to switch, the watch only with CLAUDE_AUTO_SWITCH=1")
     both_out = {"activeId": "acc-b", "accounts": [
         {"id": "acc-a", "label": "me@w.example.com", "status": "limitReached", "quotaExhaustedUntil": back},
         {"id": "acc-b", "label": "me@w.example.nl", "status": "limitReached", "quotaExhaustedUntil": back}]}
     expect(switch_notice("acc-b", both_out, now) == "", "both out and nothing moved: no notice")
+
+    # Kuro's own auto-switch (CLAUDE_AUTO_SWITCH), for when terminals run out.
+    live_a = {"activeId": "acc-a", "accounts": [
+        {"id": "acc-a", "label": "me@w.example.com", "status": "active"},
+        {"id": "acc-b", "label": "me@w.example.nl", "status": "standby"}]}
+    out_a = quotas_reading(quota(100, 40, t0 - 5))[0]
+    room_b = quotas_reading(quota(20, 10, t0 - 300))[0]
+    reads = {"acc-a": (out_a, t0 - 5), "acc-b": (room_b, t0 - 300)}
+    target, st, note = auto_switch_plan(live_a, reads, {}, t0)
+    expect(target is None and st["out_since"] == t0, "out: Clonk gets its 30 s first")
+    target, st, note = auto_switch_plan(live_a, reads, st, t0 + AUTO_WAIT)
+    expect(target == "acc-b" and note.startswith("Claude: .com is out until ")
+           and note.endswith(", confirm the switch to .nl in Clonk"), "still out after 30 s: one ask, with the notice")
+    again, st2, _ = auto_switch_plan(live_a, reads, st, t0 + AUTO_WAIT + 60)
+    expect(again is None, "denied or ignored: the same limit is not asked again")
+    later_event = {"acc-a": (quotas_reading(quota(100, 100, t0 + 100))[0], t0 + 100), "acc-b": (room_b, t0 - 300)}
+    again, st3, _ = auto_switch_plan(live_a, later_event, st2, t0 + AUTO_WAIT + 200)
+    again, st3, _ = auto_switch_plan(live_a, later_event, st3, t0 + AUTO_WAIT + 200 + AUTO_WAIT)
+    expect(again is None, "a new limit event inside the cooldown waits")
+    again, _, _ = auto_switch_plan(live_a, later_event, st3, t0 + AUTO_COOLDOWN + 400)
+    expect(again == "acc-b", "after the cooldown a new limit event asks once more")
+    moved = {"activeId": "acc-b", "accounts": [
+        {"id": "acc-a", "label": "me@w.example.com", "status": "limitReached"},
+        {"id": "acc-b", "label": "me@w.example.nl", "status": "active"}]}
+    expect(auto_switch_plan(moved, reads, {}, t0 + 100)[0] is None,
+           "Clonk already switched: the new live account has room, nothing to ask")
+    both = {"acc-a": (out_a, t0 - 5), "acc-b": (quotas_reading(quota(100, 10, t0 - 60))[0], t0 - 60)}
+    _, st4, _ = auto_switch_plan(live_a, both, {}, t0)
+    expect(auto_switch_plan(live_a, both, st4, t0 + AUTO_WAIT + 5)[0] is None, "both out: nothing")
+    limited_b = {"activeId": "acc-a", "accounts": [
+        {"id": "acc-a", "label": "me@w.example.com", "status": "active"},
+        {"id": "acc-b", "label": "me@w.example.nl", "status": "limitReached"}]}
+    _, st5, _ = auto_switch_plan(limited_b, reads, {}, t0)
+    expect(auto_switch_plan(limited_b, reads, st5, t0 + AUTO_WAIT)[0] is None, "Clonk says the other is spent: nothing")
+    expect(auto_switch_plan(live_a, {"acc-a": (out_a, t0 - STALE_AFTER - 10)}, {}, t0)[0] is None,
+           "an old reading never triggers a switch")
+    expect(auto_switch_plan(live_a, {"acc-a": (room_b, t0)}, {"out_event": "x", "out_since": 1}, t0)[1]
+           .get("out_event") is None, "back with room: the limit event is forgotten")
+    for junk in ({"asked_at": "soon"}, {"out_event": "acc-a:9999999999", "out_since": None},
+                 {"asked_at": float("nan"), "out_since": float("-inf")}, {"asked_at": 1e400}, [], "x"):
+        target, st6, _ = auto_switch_plan(live_a, reads, junk, t0)
+        expect(target is None and st6.get("out_since") == t0, f"a corrupt state waits its 30 s again: {junk!r}")
 
     # A reset that passed voids its window instead of keeping it spent.
     expect(burst_key(a_usage, t0 + 9001) == f"100 {CLAUDE_ORANGE}", "a passed session reset reads full")

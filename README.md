@@ -80,7 +80,9 @@ piece of Wi-Fi that macOS now treats as location data.
 - **Auto-switch, shown smoothly**: when the live account hits its limit Clonk moves
   to the other one by itself. The burst eases through a calm grey shimmer into the
   new account's own reading, the card's marker and numbers crossfade in one beat,
-  and one notice says "Claude switched to .com: .nl is out until 18:20".
+  and one notice says "Claude switched to .com: .nl is out until 18:20". With
+  `CLAUDE_AUTO_SWITCH=1`, running out in a terminal counts too: Kuro asks Clonk
+  once to switch to the account with room, and you confirm it in Clonk.
 - **The vitals ghost**: one pixel ghost whose colour is how hard the Mac is
   working; click for the numbers, right-click for Mole.
 - **Window layouts per screen**: Columns, Rows or Side with ⌥⌘ 1, 2, 3; extra

@@ -23,6 +23,10 @@
 # line; sign each folder in once: CLAUDE_CONFIG_DIR=~/.claude-work claude auth login)
 # and this line in your shell's rc:
 #   [[ -r ~/.config/kuro/claude-terminal.zsh ]] && source ~/.config/kuro/claude-terminal.zsh
+# And switch for terminals too: when the live account is out by Kuro's own
+# reading and Clonk has not moved within 30 s, Kuro asks Clonk once to switch to
+# an account with room; you confirm it in Clonk. Off when unset.
+# export CLAUDE_AUTO_SWITCH=1
 
 # What clicking the app name beside the workspaces does. Nothing by default;
 # plugins/hyper_m.sh presses control-option-command-shift-M, for a launcher.
