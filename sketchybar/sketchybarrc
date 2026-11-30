@@ -1078,13 +1078,16 @@ if badge_on agents; then
       click_script="$PLUGIN_DIR/card_click.sh agents" \
     --subscribe agents system_woke
   rm -f "${XDG_CACHE_HOME:-$HOME/.cache}/sketchybar/agents-shown"   # made new: draw it again
-  for n in 1 2 3 4 5; do
+  # 18 slots the plugin fills by kind: a project header, an agent (name, title
+  # and status), and under it what the agent says it is doing, across the full
+  # 410pt. Wider than the other cards on purpose: this one is read, not glanced at.
+  for n in {1..18}; do
     sketchybar --add item "agents.row$n" popup.agents \
       --set "agents.row$n" \
         drawing=off \
         y_offset=0 \
         icon.drawing=on \
-        icon.width="$CARD_CONTEXT_WIDTH" \
+        icon.width=300 \
         icon.align=left \
         icon.font="$BAR_FONT:$BAR_FONT_WEIGHT:$CARD_FONT_SIZE" \
         icon.color=0xff8e8e93 \
@@ -1092,7 +1095,7 @@ if badge_on agents; then
         icon.padding_right=0 \
         label.font="$BAR_FONT:$BAR_FONT_WEIGHT:$CARD_FONT_SIZE" \
         label.color="$TEXT_COLOR" \
-        label.width="$CARD_VALUE_WIDTH" \
+        label.width=110 \
         label.align=right \
         label.padding_left=0 \
         label.padding_right="$CARD_TEXT_PAD" \

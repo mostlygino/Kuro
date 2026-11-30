@@ -45,7 +45,9 @@ CACHE = pathlib.Path.home() / ".cache" / "sketchybar"
 STATE = CACHE / "agents-shown"          # what the badge and card show now (sketchybarrc clears it)
 PLUGIN = pathlib.Path(__file__).resolve()
 MOTION = PLUGIN.parent.parent / "assets" / "motionwatch"
-ROWS = 5
+ROWS = 18                               # card slots: project headers, agents, their doing lines
+AGENT_CHARS, DOING_CHARS = 44, 64       # what fits the 300 pt name column and the 410 pt doing line
+DOING_CACHE = CACHE / "agents-doing"    # what each agent last said it was doing, ids to one line
 TEXT = "0xfff5f5f7"
 PAD_END, PAD_BETWEEN = 14, 12          # pill end to mark (rounder than the clock: a short pill); count to next mark
 RENDERER = PLUGIN.parent.parent / "assets" / "agentsmark"
@@ -59,7 +61,13 @@ BADGES = ("orbstack", "caffeinate", "vitals", "claude", "tailscale", "wifi", "ba
 ITEM_GAP = 16                           # colors.sh's gap between pills, as badge_gap
 CHAT_ID = re.compile(r"[0-9a-fA-F-]{8,64}")
 PLAIN_PATH = re.compile(r"/[A-Za-z0-9._/-]+")
-CONTEXT_CHARS = 28                      # what fits the card's 176 pt context column
+CONTEXT_CHARS = 28                      # the old 176 pt column, for fit()'s default
+_FONT = "Avenir Next"
+STYLES = {   # per row kind: font, column widths; label off where a row has no status
+    "head": [f"icon.font={_FONT}:Bold:10.5", "icon.width=300", "label.drawing=off", "icon.y_offset=-3"],
+    "agent": [f"icon.font={_FONT}:Demi Bold:12.5", "icon.width=300", "label.drawing=on", "icon.y_offset=0"],
+    "doing": [f"icon.font={_FONT}:Medium:11.5", "icon.width=410", "label.drawing=off", "icon.y_offset=3"],
+}
 
 
 def plain(text):
@@ -84,14 +92,15 @@ def ago(seconds):
 
 def sort_out(chats, now):
     """(busy, waiting, failed), each a list of (id, god name, title, seconds since
-    its last message), waiting longest first, failed only within ERROR_WINDOW."""
+    its last message, project), waiting longest first, failed only within ERROR_WINDOW."""
     busy, waiting, failed = [], [], []
     for chat in chats if isinstance(chats, list) else []:
         if not isinstance(chat, dict) or not CHAT_ID.fullmatch(str(chat.get("id", ""))):
             continue
         last = finite(chat.get("lastMessageAt"), 0, 1e14)
         since = now - last / 1000 if last else 0
-        row = (chat["id"], plain(chat.get("godName") or ""), plain(chat.get("name") or ""), max(0, since))
+        row = (chat["id"], plain(chat.get("godName") or ""), plain(chat.get("name") or ""), max(0, since),
+               project_of(chat.get("projectPath")))
         status = chat.get("status")
         if status == "awaitingInput":
             waiting.append(row)
@@ -104,25 +113,94 @@ def sort_out(chats, now):
     return busy, waiting, failed
 
 
-def card(busy, waiting, failed):
-    """The card's rows as {item: state}, in order of what needs you."""
-    entries = [(cid, god, name, f"waits {ago(since)}", PINK) for cid, god, name, since in waiting]
-    entries += [(cid, god, name, "failed", RED) for cid, god, name, _ in failed]
-    entries += [(cid, god, name, "busy", TEXT) for cid, god, name, _ in busy]
+def doing_line(text):
+    """The first line of an agent's latest message, as plain text: what it says
+    it is doing. Markdown marks, links and control characters go."""
+    for line in str(text or "").splitlines():
+        line = re.sub(r"`([^`]*)`", r"\1", line)
+        line = re.sub(r"\[([^\]]*)\]\([^)]*\)", r"\1", line)
+        line = re.sub(r"^[#>*\-\s]+|[*_]{1,3}", "", line).strip()
+        if line:
+            return fit(line, DOING_CHARS)
+    return ""
+
+
+def project_of(path):
+    name = pathlib.PurePosixPath(str(path or "")).name
+    return plain(name) or "no project"
+
+
+def card(busy, waiting, failed, doing=None):
+    """The card's rows as {item: state}: a header per project, then per agent its
+    row (name, title, status) and, when known, a dimmer line with what it is
+    doing. Projects with someone waiting come first, then failures, then busy;
+    inside a project the same order, the longest wait first."""
+    doing = doing or {}
+    agents = ([(r, f"waits {ago(r[3])}", PINK, 0) for r in waiting]
+              + [(r, "failed", RED, 1) for r in failed]
+              + [(r, "busy", TEXT, 2) for r in busy])
+    projects = {}
+    for entry in agents:
+        projects.setdefault(entry[0][4], []).append(entry)
+    order = sorted(projects, key=lambda p: (min(e[3] for e in projects[p]), p.lower()))
+    lines = []
+    for project in order:
+        members = projects[project]
+        lines.append(("head", {"icon": f"{project.upper()}  ·  {len(members)}", "label": "",
+                               "color": MUTED, "icon_color": MUTED, "click": ""}))
+        for (cid, god, name, _, _), value, colour, _ in members:
+            click = f"/usr/bin/python3 -I '{PLUGIN}' open '{cid}'"
+            lines.append(("agent", {"icon": fit(f"{god} · {name}" if god else name, AGENT_CHARS),
+                                    "label": value, "color": colour, "icon_color": TEXT, "click": click}))
+            if doing.get(cid):
+                lines.append(("doing", {"icon": doing[cid], "label": "", "color": MUTED,
+                                        "icon_color": MUTED, "click": click}))
+    if len(lines) > ROWS:
+        hidden = sum(1 for kind, _ in lines[ROWS - 1:] if kind == "agent")
+        lines = lines[: ROWS - 1] + [("head", {"icon": f"and {hidden} more", "label": "", "color": MUTED,
+                                                "icon_color": MUTED, "click": ""})]
     rows = {}
     for n in range(1, ROWS + 1):
         item = f"agents.row{n}"
-        if n > len(entries):
-            rows[item] = {"drawing": False}
-        elif n == ROWS and len(entries) > ROWS:
-            rows[item] = {"drawing": True, "icon": f"and {len(entries) - ROWS + 1} more", "label": "",
-                          "color": TEXT, "click": ""}
+        if n <= len(lines):
+            kind, row = lines[n - 1]
+            rows[item] = {"drawing": True, "kind": kind, **row}
         else:
-            cid, god, name, value, colour = entries[n - 1]
-            rows[item] = {"drawing": True, "icon": fit(f"{god} · {name}" if god else name),
-                          "label": value, "color": colour,
-                          "click": f"/usr/bin/python3 -I '{PLUGIN}' open '{cid}'"}
+            rows[item] = {"drawing": False}
     return rows
+
+
+def style_args(rows, previous):
+    """Fonts and widths for rows whose kind changed: a header small and spaced,
+    an agent in the card's own size, its doing line smaller across the full width."""
+    args = []
+    for item, row in rows.items():
+        kind = row.get("kind")
+        if not row.get("drawing") or kind == (previous.get(item) or {}).get("kind"):
+            continue
+        args += ["--set", item, *STYLES[kind]]
+    return args
+
+
+def fetch_doing(rows_source):
+    """What each shown agent says it is doing, from its chat (about 40 ms each)."""
+    doing = {}
+    for cid, *_ in rows_source:
+        try:
+            done = subprocess.run([str(CLONK), "chat", "status", cid, "--json"], capture_output=True, text=True,
+                                  timeout=4, stdin=subprocess.DEVNULL)
+            doing[cid] = doing_line(json.loads(done.stdout).get("lastAssistantText"))
+        except Exception:
+            continue
+    return doing
+
+
+def card_open():
+    try:
+        done = subprocess.run(["sketchybar", "--query", "agents"], capture_output=True, text=True, timeout=3)
+        return json.loads(done.stdout).get("popup", {}).get("drawing") == "on"
+    except Exception:
+        return False
 
 
 def badge(busy, waiting):
@@ -266,7 +344,8 @@ def final_args(shown, rows, marks):
                      *[f"{k}={v}" for k, v in place.items() if k != "drawing"]]
     for item, row in rows.items():
         if row.get("drawing"):
-            args += ["--set", item, "drawing=on", f"icon={row['icon']}", f"label={row['label']}",
+            args += ["--set", item, "drawing=on", *STYLES.get(row.get("kind"), []), f"icon={row['icon']}",
+                     f"label={row['label']}", f"icon.color={row.get('icon_color', MUTED)}",
                      f"label.color={row['color']}", f"click_script={row.get('click', '')}"]
         else:
             args += ["--set", item, "drawing=off"]
@@ -290,7 +369,7 @@ def marks():
     return {item: str(path) for item, path in paths.items()}
 
 
-def refresh():
+def refresh(details=False):
     if not PLAIN_PATH.fullmatch(str(PLUGIN)) or not os.access(CLONK, os.X_OK):
         return
     shown, rows = {"drawing": False}, card([], [], [])
@@ -299,7 +378,18 @@ def refresh():
             busy, waiting, failed = sort_out(chat_list(), time.time())
         except Exception:
             return              # an odd answer leaves the badge as it was
-        shown, rows = badge(busy, waiting), card(busy, waiting, failed)
+        try:
+            doing = json.loads(DOING_CACHE.read_text(encoding="utf-8"))
+            doing = {k: plain(v)[:DOING_CHARS] for k, v in doing.items() if CHAT_ID.fullmatch(str(k))} \
+                if isinstance(doing, dict) else {}
+        except (OSError, ValueError, RecursionError, AttributeError):
+            doing = {}
+        if details or card_open():
+            fresh = fetch_doing(waiting + failed + busy)
+            if fresh != {k: doing.get(k) for k in fresh}:
+                doing = fresh
+                write_private(DOING_CACHE, json.dumps(doing))
+        shown, rows = badge(busy, waiting), card(busy, waiting, failed, doing)
     try:
         previous = json.loads(STATE.read_text(encoding="utf-8"))
         previous = previous if isinstance(previous, dict) else {}
@@ -314,8 +404,9 @@ def refresh():
     now_args, tweens = badge_motion(shown, previous.get("agents") or {}, drawn)
     if gap is not None and gap != previous.get("gap"):
         now_args = ["--set", "agents_gap", f"width={gap}"] + now_args
-    row_now, row_tweens = render_rows(rows, {k: v for k, v in previous.items() if k.startswith("agents.row")})
-    apply(now_args + row_now, tweens + row_tweens, final_args(shown, rows, drawn))
+    old_rows = {k: v for k, v in previous.items() if k.startswith("agents.row")}
+    row_now, row_tweens = render_rows(rows, old_rows)
+    apply(now_args + style_args(rows, old_rows) + row_now, tweens + row_tweens, final_args(shown, rows, drawn))
     write_private(STATE, json.dumps(new))
 
 
@@ -351,13 +442,13 @@ def self_test():
     now = 1_800_000_000
     ms = lambda seconds_ago: (now - seconds_ago) * 1000
     chats = [
-        {"id": "aaaaaaaa-1", "godName": "Zeus", "name": "Deploy", "status": "working", "lastMessageAt": ms(5)},
-        {"id": "bbbbbbbb-2", "godName": "Hera", "name": "Asks a question", "status": "awaitingInput",
+        {"id": "aaaaaaaa-1", "godName": "Zeus", "name": "Deploy", "projectPath": "/x/api", "status": "working", "lastMessageAt": ms(5)},
+        {"id": "bbbbbbbb-2", "godName": "Hera", "name": "Asks a question", "projectPath": "/x/ops", "status": "awaitingInput",
          "lastMessageAt": ms(240)},
-        {"id": "bbbbbbbb-3", "godName": "Iris", "name": "Asks earlier", "status": "awaitingInput",
+        {"id": "bbbbbbbb-3", "godName": "Iris", "name": "Asks earlier", "projectPath": "/x/ops", "status": "awaitingInput",
          "lastMessageAt": ms(4000)},
         {"id": "cccccccc-3", "godName": "Ares", "name": "Done", "status": "idle", "lastMessageAt": ms(10)},
-        {"id": "dddddddd-4", "godName": "Pan", "name": "Broke just now", "status": "errored", "lastMessageAt": ms(60)},
+        {"id": "dddddddd-4", "godName": "Pan", "name": "Broke just now", "projectPath": "/x/web", "status": "errored", "lastMessageAt": ms(60)},
         {"id": "dddddddd-5", "godName": "Eris", "name": "Broke yesterday", "status": "errored",
          "lastMessageAt": ms(90000)},
         {"id": "x'; rm -rf ~", "godName": "Evil", "name": "Bad id", "status": "working"},
@@ -369,16 +460,32 @@ def self_test():
     expect([c[0] for c in failed] == ["dddddddd-4"], "a failure from the last hour shows, yesterday's does not")
     expect(badge([], []) == {"drawing": False}, "nothing busy, nothing waiting: the pill goes away")
     expect(badge(busy, waiting) == {"drawing": True, "busy": 1, "waiting": 2}, "the two counts")
-    rows = card(busy, waiting, failed)
-    order = [rows[f"agents.row{n}"]["label"] for n in range(1, 5)]
-    expect(order == ["waits 1 h 6 min", "waits 4 min", "failed", "busy"], "what needs you first, with how long")
-    expect(rows["agents.row1"]["color"] == PINK and rows["agents.row3"]["color"] == RED, "waiting pink, failed red")
-    expect(rows["agents.row1"]["click"] == f"/usr/bin/python3 -I '{PLUGIN}' open 'bbbbbbbb-3'", "a row opens its chat")
-    expect(rows["agents.row5"] == {"drawing": False}, "unused rows are hidden")
-    many = card([(f"eeeeeeee-{i}", "Odin", "A very long chat title that will not fit", 0) for i in range(7)], [], [])
-    expect(many["agents.row5"]["icon"] == "and 3 more" and many["agents.row5"]["click"] == "",
-           "past five rows, the last says how many more and opens nothing")
-    expect(all(len(r["icon"]) <= CONTEXT_CHARS for r in many.values()), "titles are cut to the column")
+    doing = {"bbbbbbbb-3": "Asks which branch to deploy", "aaaaaaaa-1": "Running the tests"}
+    rows = card(busy, waiting, failed, doing)
+    seq = [(r.get("kind"), r.get("icon"), r.get("label")) for r in rows.values() if r.get("drawing")]
+    expect(seq[0] == ("head", "OPS  \u00b7  2", ""), "the project with a waiting agent comes first, with a count")
+    expect(seq[1] == ("agent", "Iris \u00b7 Asks earlier", "waits 1 h 6 min")
+           and seq[2] == ("doing", "Asks which branch to deploy", ""), "the longest wait first, with what it is doing")
+    expect([s[2] for s in seq if s[0] == "agent"] == ["waits 1 h 6 min", "waits 4 min", "failed", "busy"],
+           "inside and across projects: waiting, failed, busy")
+    agent_rows = [r for r in rows.values() if r.get("kind") == "agent"]
+    expect(agent_rows[0]["icon_color"] == TEXT and agent_rows[0]["color"] == PINK, "names bright, waiting pink")
+    expect(all(r["click"].endswith(f"open '{c}'") for r, c in
+               zip(agent_rows, ["bbbbbbbb-3", "bbbbbbbb-2", "dddddddd-4", "aaaaaaaa-1"])), "each agent opens its chat")
+    expect(rows[f"agents.row{ROWS}"] == {"drawing": False}, "unused rows are hidden")
+    many = card([(f"eeeeeeee-{i}", "Odin", "A very long chat title that will not fit in the name column", 0, f"p{i % 3}")
+                 for i in range(20)], [], [])
+    shown_rows = [r for r in many.values() if r.get("drawing")]
+    expect(len(shown_rows) == ROWS and shown_rows[-1]["icon"].startswith("and ") and shown_rows[-1]["click"] == "",
+           "past the slots, the last says how many more")
+    expect(all(len(r["icon"]) <= AGENT_CHARS for r in shown_rows if r.get("kind") == "agent"), "titles cut to the column")
+    expect(doing_line("## **Bezig** met `checks` op [repo](http://x)\nmeer") == "Bezig met checks op repo",
+           "the doing line is plain text, first line only")
+    expect(doing_line("") == "" and doing_line(None) == "", "nothing said: no doing line")
+    styled = style_args(rows, {})
+    expect(styled.count("--set") == sum(1 for r in rows.values() if r.get("drawing")) and "icon.width=410" in styled,
+           "every new row gets its kind's font and width")
+    expect(style_args(rows, rows) == [], "same kinds: no restyle")
     expect(fit("Line\nbreak‮") == "Linebreak", "no control characters in the card")
     expect([ago(s) for s in (5, 61, 3600, 4000)] == ["now", "1 min", "1 h", "1 h 6 min"], "durations read short")
 
@@ -416,8 +523,8 @@ def self_test():
 def main(argv):
     if argv[1:] == ["--self-test"]:
         return 1 if self_test() else 0
-    if argv[1:] == ["refresh"]:
-        refresh()
+    if argv[1:] in (["refresh"], ["refresh", "--details"]):
+        refresh(details=argv[1:] == ["refresh", "--details"])
         return 0
     if argv[1:] == ["jump"]:
         return jump()

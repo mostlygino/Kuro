@@ -631,18 +631,19 @@ def render_rows(new, previous):
         if click is not None and click != old.get("click"):
             now_args += ["--set", item, f"click_script={click}"]
         colour = row["color"]
+        dim = row.get("icon_color", MUTED)   # the context column, grey unless a row says otherwise
         if not old.get("drawing"):
             now_args += ["--set", item, "drawing=on", f"icon={row['icon']}", f"label={row['label']}",
-                         f"icon.color={clear(MUTED)}", f"label.color={clear(colour)}"]
-            tweens += [item, "icon.color", clear(MUTED), MUTED, "0", str(FADE_IN), "out",
+                         f"icon.color={clear(dim)}", f"label.color={clear(colour)}"]
+            tweens += [item, "icon.color", clear(dim), dim, "0", str(FADE_IN), "out",
                        item, "label.color", clear(colour), colour, "0", str(FADE_IN), "out"]
         else:
             # Each half crossfades only if it changed: the context of a row that
             # only went from "switch" to "active" stays still.
             if row["icon"] != old.get("icon"):
-                tweens += [item, "icon.color", "-", clear(MUTED), "0", str(FADE_OUT), "out",
+                tweens += [item, "icon.color", "-", clear(dim), "0", str(FADE_OUT), "out",
                            item, "icon", "=", row["icon"], str(FADE_OUT), "0", "linear",
-                           item, "icon.color", clear(MUTED), MUTED, str(FADE_OUT), str(FADE_IN), "out"]
+                           item, "icon.color", clear(dim), dim, str(FADE_OUT), str(FADE_IN), "out"]
             if row["label"] != old.get("label"):
                 tweens += [item, "label.color", "-", clear(old.get("color", colour)), "0", str(FADE_OUT), "out",
                            item, "label", "=", row["label"], str(FADE_OUT), "0", "linear",
