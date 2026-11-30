@@ -10,8 +10,9 @@ list in one local call (`clonk chats --json`, about 30 ms): `working` is busy,
 `awaitingInput` is an agent asking you something (a question or a permission),
 `errored` is one that stopped on an error.
 
-On the bar: a robot and the busy count in white; then, with room between them,
-a pink dot and the waiting count when anything waits. Errors are not counted
+On the bar, in a pill of its own: a robot and the busy count in white; when
+anything waits for you, the count in a filled pink capsule (dark digits on
+pink, 7:1), which pulses once, gently, each time the number goes up. Errors are not counted
 there: a chat that failed hours ago would keep the badge up for good. The badge
 goes away when nothing is busy and nothing waits.
 
@@ -45,14 +46,17 @@ STATE = CACHE / "agents-shown"          # what the badge and card show now (sket
 PLUGIN = pathlib.Path(__file__).resolve()
 MOTION = PLUGIN.parent.parent / "assets" / "motionwatch"
 ROWS = 5
-GLYPH = "\U000F06A9"                    # nf-md-robot, from Hack Nerd Font
-DOT = "●"
 TEXT = "0xfff5f5f7"
+PAD_END, PAD_BETWEEN = 14, 12          # pill end to mark (rounder than the clock: a short pill); count to next mark
+RENDERER = PLUGIN.parent.parent / "assets" / "agentsmark"
+MARKS = CACHE / "agents-marks"
 MUTED = "0xff8e8e93"
 PINK = "0xffff6ac1"                     # Kuro's pink, as in the Claude card
 RED = "0xffff453a"
 ERROR_WINDOW = 3600                     # seconds a failed chat stays in the card
 FADE_IN, FADE_OUT = 220, 160            # ms: the badge coming and going
+BADGES = ("orbstack", "caffeinate", "vitals", "claude", "tailscale", "wifi", "battery")   # left to right
+ITEM_GAP = 16                           # colors.sh's gap between pills, as badge_gap
 CHAT_ID = re.compile(r"[0-9a-fA-F-]{8,64}")
 PLAIN_PATH = re.compile(r"/[A-Za-z0-9._/-]+")
 CONTEXT_CHARS = 28                      # what fits the card's 176 pt context column
@@ -100,14 +104,6 @@ def sort_out(chats, now):
     return busy, waiting, failed
 
 
-def badge(busy, waiting):
-    """The bar item: {"drawing": False}, or what it shows."""
-    if not busy and not waiting:
-        return {"drawing": False}
-    return {"drawing": True, "icon": GLYPH + (f" {len(busy)}" if busy else ""),
-            "label": f"{DOT} {len(waiting)}", "label_on": bool(waiting)}
-
-
 def card(busy, waiting, failed):
     """The card's rows as {item: state}, in order of what needs you."""
     entries = [(cid, god, name, f"waits {ago(since)}", PINK) for cid, god, name, since in waiting]
@@ -129,40 +125,102 @@ def card(busy, waiting, failed):
     return rows
 
 
-def badge_motion(new, old):
-    """(--set arguments now, tween groups) taking the badge from `old` to `new`:
-    it fades in and out, a changed count crossfades, the pink part comes and goes."""
+def badge(busy, waiting):
+    """What the pill shows: the bot and how many are busy, the pink bubble and
+    how many wait for you; {"drawing": False} when neither."""
+    if not busy and not waiting:
+        return {"drawing": False}
+    return {"drawing": True, "busy": len(busy), "waiting": len(waiting)}
+
+
+def layout(shown):
+    """Each item's on/off and paddings, so the pill keeps PAD_END at both ends
+    and PAD_BETWEEN between the two marks, whichever are there."""
+    busy_on, ask_on = shown["busy"] > 0, shown["waiting"] > 0
+    return {
+        "agents": {"drawing": busy_on, "padding_left": PAD_END,
+                   "padding_right": PAD_BETWEEN if ask_on else PAD_END},
+        "agents_ask": {"drawing": ask_on, "padding_left": 0 if busy_on else PAD_END,
+                       "padding_right": PAD_END},
+    }
+
+
+def badge_motion(new, old, marks):
+    """(--set arguments now, tween groups) from `old` to `new`: the pill and
+    each mark's count fade in and out, a changed count crossfades, and the
+    bubble pulses once (its count lifting to white and back) when more wait."""
     now_args, tweens = [], []
-    item = "agents"
+    counts = {"agents": "busy", "agents_ask": "waiting"}
     if not new.get("drawing"):
         if old.get("drawing"):
-            tweens += [item, "icon.color", "-", clear(TEXT), "0", str(FADE_OUT), "out",
-                       item, "label.color", "-", clear(PINK), "0", str(FADE_OUT), "out",
-                       item, "popup.drawing", "=", "off", "0", "0", "linear",
-                       item, "drawing", "=", "off", str(FADE_OUT), "0", "linear"]
+            for item in counts:
+                tweens += [item, "label.color", "-", clear(TEXT), "0", str(FADE_OUT), "out",
+                           item, "drawing", "=", "off", str(FADE_OUT), "0", "linear"]
+            tweens += ["agents", "popup.drawing", "=", "off", "0", "0", "linear",
+                       "agents_gap", "drawing", "=", "off", str(FADE_OUT), "0", "linear"]
         return now_args, tweens
+    was = layout(old) if old.get("drawing") else {}
+    now_layout = layout(new)
     if not old.get("drawing"):
-        now_args += ["--set", item, "drawing=on", f"icon={new['icon']}", f"label={new['label']}",
-                     f"label.drawing={'on' if new['label_on'] else 'off'}",
-                     f"icon.color={clear(TEXT)}", f"label.color={clear(PINK)}"]
-        tweens += [item, "icon.color", clear(TEXT), TEXT, "0", str(FADE_IN), "out",
-                   item, "label.color", clear(PINK), PINK, "0", str(FADE_IN), "out"]
-        return now_args, tweens
-    if new["icon"] != old.get("icon"):
-        tweens += [item, "icon.color", "-", clear(TEXT), "0", "110", "out",
-                   item, "icon", "=", new["icon"], "110", "0", "linear",
-                   item, "icon.color", clear(TEXT), TEXT, "110", "200", "out"]
-    if new["label_on"] and not old.get("label_on"):
-        now_args += ["--set", item, "label.drawing=on", f"label={new['label']}", f"label.color={clear(PINK)}"]
-        tweens += [item, "label.color", clear(PINK), PINK, "0", str(FADE_IN), "out"]
-    elif not new["label_on"] and old.get("label_on"):
-        tweens += [item, "label.color", "-", clear(PINK), "0", "110", "out",
-                   item, "label.drawing", "=", "off", "110", "0", "linear"]
-    elif new["label_on"] and new["label"] != old.get("label"):
-        tweens += [item, "label.color", "-", clear(PINK), "0", "110", "out",
-                   item, "label", "=", new["label"], "110", "0", "linear",
-                   item, "label.color", clear(PINK), PINK, "110", "200", "out"]
+        now_args += ["--set", "agents_gap", "drawing=on"]
+    for item, key in counts.items():
+        place = now_layout[item]
+        before = was.get(item, {"drawing": False})
+        if not place["drawing"]:
+            if before.get("drawing"):
+                tweens += [item, "label.color", "-", clear(TEXT), "0", str(FADE_OUT), "out",
+                           item, "drawing", "=", "off", str(FADE_OUT), "0", "linear"]
+            continue
+        paddings = [f"{k}={v}" for k, v in place.items() if k != "drawing" and before.get(k) != v]
+        value = str(new[key])
+        if not before.get("drawing"):
+            now_args += ["--set", item, "drawing=on", f"icon.background.image={marks[item]}",
+                         f"label={value}", f"label.color={clear(TEXT)}", *paddings]
+            tweens += [item, "label.color", clear(TEXT), TEXT, "0", str(FADE_IN), "out"]
+            if item == "agents_ask":
+                tweens += pulse(item, FADE_IN)
+            continue
+        if paddings:
+            now_args += ["--set", item, *paddings]
+        if value != str(old.get(key)):
+            tweens += [item, "label.color", "-", clear(TEXT), "0", "110", "out",
+                       item, "label", "=", value, "110", "0", "linear",
+                       item, "label.color", clear(TEXT), TEXT, "110", "200", "out"]
+            if item == "agents_ask" and new[key] > (old.get(key) or 0):
+                tweens += pulse(item, 310)
     return now_args, tweens
+
+
+def pulse(item, start):
+    """One soft lift of the waiting count to pink and back, ease-in-out: seen,
+    not nagging, and over in 0.7 s."""
+    return [item, "label.color", TEXT, PINK, str(start), "300", "inout",
+            item, "label.color", PINK, TEXT, str(start + 300), "400", "inout"]
+
+
+def gap_width(padding_left, padding_right):
+    """agents_gap's width that leaves ITEM_GAP between the two pills.
+
+    The item left of the badges is placed from the leftmost badge's image plus
+    its padding_right (the badges slide their images inside fixed slots), while
+    the badge pill starts its padding_left left of that image. So the spacer
+    covers both paddings and then the gap, measured on the bar 2026-11-30."""
+    return int(padding_right + padding_left + ITEM_GAP)
+
+
+def leftmost_badge():
+    """(padding_left, padding_right) of the leftmost badge on the bar now, or None."""
+    for name in BADGES:
+        try:
+            done = subprocess.run(["sketchybar", "--query", name], capture_output=True, text=True, timeout=3)
+            geometry = json.loads(done.stdout).get("geometry", {})
+        except (OSError, ValueError, subprocess.SubprocessError, AttributeError):
+            continue
+        if geometry.get("drawing") == "on":
+            left, right = finite(geometry.get("padding_left"), -500, 500), finite(geometry.get("padding_right"), -500, 500)
+            if left is not None and right is not None:
+                return left, right
+    return None
 
 
 def clonk_running():
@@ -194,14 +252,18 @@ def apply(now_args, tweens, final_args):
             subprocess.run(["sketchybar", *final_args], timeout=5)
 
 
-def final_args(shown, rows):
+def final_args(shown, rows, marks):
     """The end state as plain --set arguments, for when there is no motion."""
     if not shown.get("drawing"):
-        args = ["--set", "agents", "drawing=off", "popup.drawing=off"]
+        args = ["--set", "agents", "drawing=off", "popup.drawing=off",
+                "--set", "agents_ask", "drawing=off", "--set", "agents_gap", "drawing=off"]
     else:
-        args = ["--set", "agents", "drawing=on", f"icon={shown['icon']}", f"label={shown['label']}",
-                f"icon.color={TEXT}", f"label.color={PINK}",
-                f"label.drawing={'on' if shown['label_on'] else 'off'}"]
+        args = ["--set", "agents_gap", "drawing=on"]
+        for item, key in (("agents", "busy"), ("agents_ask", "waiting")):
+            place = layout(shown)[item]
+            args += ["--set", item, f"drawing={'on' if place['drawing'] else 'off'}",
+                     f"icon.background.image={marks[item]}", f"label={shown[key]}", f"label.color={TEXT}",
+                     *[f"{k}={v}" for k, v in place.items() if k != "drawing"]]
     for item, row in rows.items():
         if row.get("drawing"):
             args += ["--set", item, "drawing=on", f"icon={row['icon']}", f"label={row['label']}",
@@ -209,6 +271,23 @@ def final_args(shown, rows):
         else:
             args += ["--set", item, "drawing=off"]
     return args
+
+
+def marks():
+    """The two marks' PNGs, built and drawn on first use and when the renderer's
+    source changes, as every badge here does."""
+    source = RENDERER.with_suffix(".swift")
+    if not RENDERER.exists() or source.stat().st_mtime > RENDERER.stat().st_mtime:
+        subprocess.run(["/usr/bin/xcrun", "swiftc", "-O", str(source), "-o", str(RENDERER)],
+                       capture_output=True, timeout=180)
+        for old in MARKS.glob("*.png") if MARKS.exists() else []:
+            old.unlink(missing_ok=True)
+    MARKS.mkdir(parents=True, exist_ok=True)
+    paths = {"agents": MARKS / "bot.png", "agents_ask": MARKS / "ask.png"}
+    for item, mark in (("agents", "bot"), ("agents_ask", "ask")):
+        if not paths[item].exists():
+            subprocess.run([str(RENDERER), "--mark", mark, "--out", str(paths[item])], capture_output=True, timeout=10)
+    return {item: str(path) for item, path in paths.items()}
 
 
 def refresh():
@@ -226,12 +305,17 @@ def refresh():
         previous = previous if isinstance(previous, dict) else {}
     except (OSError, ValueError, RecursionError):
         previous = {}
-    new = {"agents": shown, **rows}
+    badge_edge = leftmost_badge() if shown.get("drawing") else None
+    gap = gap_width(*badge_edge) if badge_edge else previous.get("gap")
+    new = {"agents": shown, **rows, "gap": gap}
     if new == previous:
         return                  # nothing changed: nothing sent
-    now_args, tweens = badge_motion(shown, previous.get("agents") or {})
-    row_now, row_tweens = render_rows(rows, {k: v for k, v in previous.items() if k != "agents"})
-    apply(now_args + row_now, tweens + row_tweens, final_args(shown, rows))
+    drawn = marks()
+    now_args, tweens = badge_motion(shown, previous.get("agents") or {}, drawn)
+    if gap is not None and gap != previous.get("gap"):
+        now_args = ["--set", "agents_gap", f"width={gap}"] + now_args
+    row_now, row_tweens = render_rows(rows, {k: v for k, v in previous.items() if k.startswith("agents.row")})
+    apply(now_args + row_now, tweens + row_tweens, final_args(shown, rows, drawn))
     write_private(STATE, json.dumps(new))
 
 
@@ -283,10 +367,8 @@ def self_test():
     expect([c[0] for c in busy] == ["aaaaaaaa-1"], "busy is working; idle and odd ids do not count")
     expect([c[0] for c in waiting] == ["bbbbbbbb-3", "bbbbbbbb-2"], "waiting, longest first")
     expect([c[0] for c in failed] == ["dddddddd-4"], "a failure from the last hour shows, yesterday's does not")
-    expect(badge([], []) == {"drawing": False}, "nothing busy, nothing waiting: the badge goes away")
-    expect(badge(busy, [])["icon"] == f"{GLYPH} 1" and not badge(busy, [])["label_on"], "busy only: no pink")
-    expect(badge([], waiting) == {"drawing": True, "icon": GLYPH, "label": f"{DOT} 2", "label_on": True},
-           "waiting only: the robot and the pink count")
+    expect(badge([], []) == {"drawing": False}, "nothing busy, nothing waiting: the pill goes away")
+    expect(badge(busy, waiting) == {"drawing": True, "busy": 1, "waiting": 2}, "the two counts")
     rows = card(busy, waiting, failed)
     order = [rows[f"agents.row{n}"]["label"] for n in range(1, 5)]
     expect(order == ["waits 1 h 6 min", "waits 4 min", "failed", "busy"], "what needs you first, with how long")
@@ -300,28 +382,32 @@ def self_test():
     expect(fit("Line\nbreak‮") == "Linebreak", "no control characters in the card")
     expect([ago(s) for s in (5, 61, 3600, 4000)] == ["now", "1 min", "1 h", "1 h 6 min"], "durations read short")
 
-    # Motion: in, a count crossfades, the pink part comes and goes, out; idle sends nothing.
+    # Motion and layout: in, a count crossfades, the bubble comes, pulses and goes, out.
+    marks_ = {"agents": "/m/bot.png", "agents_ask": "/m/ask.png"}
+    groups = lambda tw: [tw[i:i + 7] for i in range(0, len(tw), 7)]
     shown = badge(busy, [])
-    now_args, tweens = badge_motion(shown, {})
-    expect("drawing=on" in now_args and f"icon.color={clear(TEXT)}" in now_args
-           and tweens[:7] == ["agents", "icon.color", clear(TEXT), TEXT, "0", str(FADE_IN), "out"],
-           "the badge fades in from clear")
-    expect(badge_motion(shown, shown) == ([], []), "nothing changed: nothing moves")
-    more = badge(busy * 2, [])
-    _, tweens = badge_motion(more, shown)
-    groups = [tweens[i:i + 7] for i in range(0, len(tweens), 7)]
-    expect(["agents", "icon", "=", more["icon"], "110", "0", "linear"] in groups, "a changed count crossfades")
+    now_args, tweens = badge_motion(shown, {}, marks_)
+    expect("icon.background.image=/m/bot.png" in now_args and "agents_ask" not in now_args
+           and f"padding_right={PAD_END}" in now_args, "busy only: the bot, ending the pill evenly")
+    expect(badge_motion(shown, shown, marks_) == ([], []), "nothing changed: nothing moves")
     asking = badge(busy, waiting)
-    now_args, tweens = badge_motion(asking, shown)
-    expect("label.drawing=on" in now_args and tweens[-3:] == ["0", str(FADE_IN), "out"], "the pink part fades in")
-    _, tweens = badge_motion(shown, asking)
-    expect(["agents", "label.drawing", "=", "off", "110", "0", "linear"] in [tweens[i:i + 7] for i in range(0, len(tweens), 7)],
-           "and fades out before it is taken away")
-    _, tweens = badge_motion({"drawing": False}, shown)
-    expect(tweens[-7:] == ["agents", "drawing", "=", "off", str(FADE_OUT), "0", "linear"],
-           "the badge fades out, then goes")
-    expect(all(g[6] in ("out", "linear") for g in [tweens[i:i + 7] for i in range(0, len(tweens), 7)]),
-           "no bounce anywhere")
+    now_args, tweens = badge_motion(asking, shown, marks_)
+    expect("icon.background.image=/m/ask.png" in now_args and f"padding_right={PAD_BETWEEN}" in now_args
+           and tweens[-14:] == pulse("agents_ask", FADE_IN), "the bubble comes in beside the bot and pulses once")
+    _, tweens = badge_motion(badge(busy, waiting + waiting), asking, marks_)
+    expect(tweens[-14:] == pulse("agents_ask", 310), "one more waiting: the count crossfades, then one pulse")
+    _, tweens = badge_motion(badge(busy, waiting[:1]), asking, marks_)
+    expect(PINK not in tweens, "fewer waiting: no pulse")
+    only_ask = badge([], waiting)
+    now_args, tweens = badge_motion(only_ask, asking, marks_)
+    expect(f"padding_left={PAD_END}" in now_args and ["agents", "drawing", "=", "off", str(FADE_OUT), "0", "linear"]
+           in groups(tweens), "the bot goes, the bubble takes the pill's start")
+    _, tweens = badge_motion({"drawing": False}, asking, marks_)
+    expect(["agents_gap", "drawing", "=", "off", str(FADE_OUT), "0", "linear"] in groups(tweens),
+           "the pill fades out and goes with its gap")
+    expect(all(g[6] in ("out", "inout", "linear") for g in groups(tweens)), "no bounce anywhere")
+    expect(gap_width(8, 94) == 118 and gap_width(8, 82) == 106,
+           "the spacer follows the leftmost badge: OrbStack's padding, or the capsule's when it is gone")
     expect(sort_out({"chats": 1}, now) == ([], [], []) and sort_out(None, now) == ([], [], []),
            "an odd list is no agents")
     return failures

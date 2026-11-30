@@ -35,3 +35,4 @@ sketchybar/assets/graphify-out/
 # The Kuro app, built by scripts/build-app.sh.
 app/.build/
 build/
+sketchybar/assets/agentsmark
