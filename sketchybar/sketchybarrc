@@ -740,6 +740,26 @@ if badge_on claude && [[ -n "$claude_accounts_env" ]]; then
         label.padding_right="$CARD_TEXT_PAD" \
         background.drawing=off
   done
+  # Which account new terminals run Claude Code on, when ~/.config/kuro/claude-accounts
+  # maps the accounts to config folders (plugins/claude_accounts.py).
+  sketchybar --add item claude.terms popup.claude \
+    --set claude.terms \
+      drawing=off \
+      y_offset=0 \
+      icon.drawing=on \
+      icon.width="$CARD_CONTEXT_WIDTH" \
+      icon.align=left \
+      icon.font="$BAR_FONT:$BAR_FONT_WEIGHT:$CARD_FONT_SIZE" \
+      icon.color="$MUTED_COLOR" \
+      icon.padding_left="$CARD_TEXT_PAD" \
+      icon.padding_right=0 \
+      label.font="$BAR_FONT:$BAR_FONT_WEIGHT:$CARD_FONT_SIZE" \
+      label.color="$TEXT_COLOR" \
+      label.width="$CARD_VALUE_WIDTH" \
+      label.align=right \
+      label.padding_left=0 \
+      label.padding_right="$CARD_TEXT_PAD" \
+      background.drawing=off
   sketchybar --set claude.acct1 \
       script="CLAUDE_ACCOUNTS_CLI='$CLAUDE_ACCOUNTS_CLI' /usr/bin/python3 -I '$PLUGIN_DIR/claude_accounts.py' refresh" \
     --subscribe claude.acct1 claude_accounts

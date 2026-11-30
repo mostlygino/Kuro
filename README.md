@@ -73,6 +73,10 @@ piece of Wi-Fi that macOS now treats as location data.
 - **Claude account switcher**: with `CLAUDE_ACCOUNTS_CLI` set to Clonk's CLI, the
   Claude card lists your accounts with the live one in pink, and a click switches;
   Clonk keeps the logins in the keychain and asks first.
+- **Terminals follow the switch**: map each account to a Claude Code config folder
+  in `~/.config/kuro/claude-accounts` and source `~/.config/kuro/claude-terminal.zsh`
+  from your shell's rc; new terminals then run `claude` as the live account, and
+  shells already open keep theirs. No token is copied.
 - **Auto-switch, shown**: when the live account hits its limit Clonk moves to the
   other one by itself; the card says when the spent one is back, and one notice
   says it switched.

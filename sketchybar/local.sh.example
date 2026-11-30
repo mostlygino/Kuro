@@ -18,6 +18,11 @@
 # The card shows the live account in pink, when a spent one is back, and a
 # notice when Clonk moves to another account at a limit. Off when unset.
 # export CLAUDE_ACCOUNTS_CLI="$HOME/.clonk/bin/clonk"
+# New terminals follow it too, with ~/.config/kuro/claude-accounts mapping each
+# account to a Claude Code config folder (`you@example.com=~/.claude-work`, one per
+# line; sign each folder in once: CLAUDE_CONFIG_DIR=~/.claude-work claude auth login)
+# and this line in your shell's rc:
+#   [[ -r ~/.config/kuro/claude-terminal.zsh ]] && source ~/.config/kuro/claude-terminal.zsh
 
 # What clicking the app name beside the workspaces does. Nothing by default;
 # plugins/hyper_m.sh presses control-option-command-shift-M, for a launcher.

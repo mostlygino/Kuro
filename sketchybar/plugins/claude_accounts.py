@@ -36,6 +36,18 @@ With the switcher on and Clonk running, the burst and the card's usage rows
 read the live account's usage from Clonk too (`usage.quotas`, live_usage below),
 so the pink row and the numbers above it are always the same account. Without
 Clonk, claude_usage.sh reads Claude Code's own login, as it always has.
+
+New terminals follow the live account too, when ~/.config/kuro/claude-accounts
+maps each account to a Claude Code config folder (`email=/path`, one per line,
+written by hand; the default ~/.claude is one of them). Claude Code keeps one
+login per folder (CLAUDE_CONFIG_DIR), signed in once with its own
+`CLAUDE_CONFIG_DIR=<folder> claude auth login`, so a switch copies no token.
+Every refresh writes ~/.config/kuro/claude-terminal.zsh for the live account,
+which the shell's rc sources: a `claude` function that sets the folder, not an
+exported variable, so an app that reads the login shell's environment (Clonk's
+own chats) is never moved. Shells already open keep their account; a folder
+that is not signed in as its account yet is never pointed at, and the card says
+so. The card's terminals row is read back from that file.
 """
 
 import datetime
@@ -46,6 +58,7 @@ import pathlib
 import re
 import subprocess
 import sys
+import tempfile
 import time
 
 PINK = "0xffff6ac1"      # Kuro's pink: the Wi-Fi badge's second colour
@@ -59,6 +72,10 @@ PLAIN_PATH = re.compile(r"/[A-Za-z0-9._/-]+")
 CACHE = pathlib.Path.home() / ".cache" / "sketchybar"
 LOCK = CACHE / "claude-accounts.lock"
 LAST_ACTIVE = CACHE / "claude-accounts-active"   # an account id, nothing else
+KURO = pathlib.Path.home() / ".config" / "kuro"
+ACCOUNT_DIRS = KURO / "claude-accounts"        # email=/config/folder, by hand
+TERMINAL_FILE = KURO / "claude-terminal.zsh"   # sourced by new shells, written here
+EMAIL = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+")
 
 
 def short_labels(emails):
@@ -235,6 +252,124 @@ def live_usage(cli):
         return None
 
 
+def parse_account_dirs(text, home):
+    """{email: config folder} from `email=/path` lines; `~/` is the home folder.
+    Anything that is not a plain address and a plain absolute path is skipped,
+    because the path goes into a file the shell sources."""
+    dirs = {}
+    for line in text.splitlines():
+        line = line.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        email, _, path = (part.strip() for part in line.partition("="))
+        if path.startswith("~/"):
+            path = str(home) + path[1:]
+        path = path.rstrip("/")
+        if EMAIL.fullmatch(email) and PLAIN_PATH.fullmatch(path):
+            dirs[email.lower()] = path
+    return dirs
+
+
+def default_dir(home):
+    return str(pathlib.Path(home) / ".claude")
+
+
+def signed_in_as(folder, home):
+    """The address a Claude Code config folder is signed in with, from its
+    .claude.json (the account's name and address only, never the credential).
+    The default folder keeps that file in the home folder instead."""
+    config = (pathlib.Path(home) / ".claude.json" if folder == default_dir(home)
+              else pathlib.Path(folder) / ".claude.json")
+    try:
+        data = json.loads(config.read_text(encoding="utf-8"))
+        return str((data.get("oauthAccount") or {}).get("emailAddress") or "").lower()
+    except (OSError, ValueError, AttributeError, RecursionError):
+        return ""
+
+
+def private_folder(folder):
+    """Owned by this user and writable by nobody else: a folder whose settings
+    and hooks a new terminal is about to run."""
+    try:
+        info = os.stat(folder)
+    except OSError:
+        return False
+    return info.st_uid == os.getuid() and not info.st_mode & 0o022
+
+
+def terminal_text(folder, home):
+    """What new shells source: nothing for the default folder, else a `claude`
+    function that runs Claude Code on `folder`."""
+    head = "# Written by Kuro (sketchybar/plugins/claude_accounts.py): the Claude Code account of new terminals.\n"
+    if folder == default_dir(home):
+        return head
+    # An `alias claude` would make zsh refuse the function, so it goes first,
+    # on a line of its own.
+    return (head + "unalias claude 2>/dev/null\n"
+            + f"claude() {{ CLAUDE_CONFIG_DIR='{folder}' command claude \"$@\"; }}\n")
+
+
+def terminal_dir(text, home):
+    """The folder a terminal file points new shells at, read back from it."""
+    found = re.search(r"CLAUDE_CONFIG_DIR='(/[A-Za-z0-9._/-]+)'", text or "")
+    return found.group(1) if found else default_dir(home)
+
+
+def terminal_plan(live_email, dirs, current, signed_in):
+    """(folder to point new terminals at or None, the live account's folder is
+    not signed in yet). Nothing moves without a mapped, signed-in folder."""
+    want = dirs.get((live_email or "").lower())
+    if not want:
+        return None, False
+    if signed_in(want) != live_email.lower():
+        return None, True
+    return (want if want != current else None), False
+
+
+def sync_terminals(status, home=None):
+    """Point new terminals at the live account's folder, and say which account
+    they are on: (row label, colour, note) or None when not set up."""
+    home = home or pathlib.Path.home()
+    try:
+        dirs = parse_account_dirs(ACCOUNT_DIRS.read_text(encoding="utf-8"), home)
+    except (OSError, ValueError):
+        return None
+    if not dirs:
+        return None
+    try:
+        current = terminal_dir(TERMINAL_FILE.read_text(encoding="utf-8"), home)
+    except (OSError, ValueError):
+        current = default_dir(home)
+    accounts = accounts_of(status)
+    live = next((a for a in accounts if a["id"] == active_id(status, accounts)), None)
+    live_email = str(live.get("label") or "").lower() if live else ""
+    want, blocked = terminal_plan(live_email, dirs, current,
+                                  lambda f: signed_in_as(f, home) if private_folder(f) else "")
+    if want:
+        tmp = None
+        try:
+            KURO.mkdir(parents=True, exist_ok=True)
+            # A fresh private name, never a path someone could have put a link at.
+            handle, tmp = tempfile.mkstemp(dir=KURO, prefix=".claude-terminal.")
+            with os.fdopen(handle, "w", encoding="utf-8") as out:
+                out.write(terminal_text(want, home))
+            os.chmod(tmp, 0o644)
+            os.replace(tmp, TERMINAL_FILE)
+            current = want
+        except OSError:
+            if tmp:
+                try:
+                    os.unlink(tmp)
+                except OSError:
+                    pass
+    emails = sorted(dirs)
+    labels = dict(zip(emails, short_labels(emails)))
+    on = next((e for e, f in dirs.items() if f == current), "")
+    label = labels.get(on, "default")
+    note = f"sign in {labels.get(live_email, '')}" if blocked else ""
+    return label, (PINK if on and on == live_email else TEXT), note
+
+
 def sketchybar(args):
     try:
         subprocess.run(["sketchybar", *args], timeout=5)
@@ -251,7 +386,18 @@ def refresh(cli, plugin):
             status = {}
     found, _ = rows(status)
     remember_active(status)
+    try:
+        terminals = sync_terminals(status)
+    except Exception:   # the terminals row must never take the account rows down with it
+        terminals = None
     args = []
+    if terminals is None:
+        args += ["--set", "claude.terms", "drawing=off"]
+    else:
+        label, colour, note = terminals
+        context = "Terminals" + (f"  \u00b7  {note}" if note else "")
+        args += ["--set", "claude.terms", "drawing=on", f"icon={context}", f"label={label}",
+                 f"label.color={colour}"]
     for n in range(1, ROWS + 1):
         row = next((r for r in found if r[0] == f"claude.acct{n}"), None)
         if row is None:
@@ -349,6 +495,34 @@ def self_test():
     expect(usage_from_quotas({"providers": [{"provider": "claude", "status": "ok",
                                              "windows": [{"label": "5h", "usedPct": 1}]}]}) is None,
            "a session without its week is no reading")
+
+    # New terminals: a folder per account, pointed at only once signed in as it.
+    home = pathlib.Path("/Users/me")
+    dirs = parse_account_dirs("# mine\nMe@W.example.com = ~/.claude-com/\nme@w.example.nl=/Users/me/.claude\n"
+                              "x@y.z=/tmp/a b\nbad=/tmp/x\ny@y.z=/tmp/x';rm\n", home)
+    expect(dirs == {"me@w.example.com": "/Users/me/.claude-com", "me@w.example.nl": "/Users/me/.claude"},
+           "account folders: plain addresses and plain paths only, ~/ expanded")
+    signed = {"/Users/me/.claude-com": "me@w.example.com", "/Users/me/.claude": "me@w.example.nl"}
+    expect(terminal_plan("me@w.example.com", dirs, "/Users/me/.claude", signed.get)
+           == ("/Users/me/.claude-com", False), "a switch to .com points new terminals at its folder")
+    expect(terminal_plan("me@w.example.com", dirs, "/Users/me/.claude-com", signed.get) == (None, False),
+           "already there: nothing written")
+    expect(terminal_plan("me@w.example.com", dirs, "/Users/me/.claude", {}.get) == (None, True),
+           "a folder not signed in yet is never pointed at, and says so")
+    expect(terminal_plan("me@w.example.com", dirs, "/Users/me/.claude",
+                         {"/Users/me/.claude-com": "me@w.example.nl"}.get) == (None, True),
+           "a folder signed in as the other account counts as not signed in")
+    expect(terminal_plan("other@x.example.org", dirs, "/Users/me/.claude", signed.get) == (None, False),
+           "an account without a folder leaves terminals alone")
+    text = terminal_text("/Users/me/.claude-com", home)
+    expect("claude() { CLAUDE_CONFIG_DIR='/Users/me/.claude-com' command claude \"$@\"; }" in text
+           and "export" not in text, "a shell function, never an exported variable")
+    expect("\nunalias claude 2>/dev/null\nclaude() {" in text, "an alias is cleared first, on its own line")
+    expect(terminal_dir(text, home) == "/Users/me/.claude-com", "read back from the file it wrote")
+    expect(terminal_text("/Users/me/.claude", home).count("\n") == 1
+           and terminal_dir(terminal_text("/Users/me/.claude", home), home) == "/Users/me/.claude",
+           "the default folder writes no function")
+    expect(terminal_dir("", home) == "/Users/me/.claude", "no file is the default folder")
     expect(rows({}) == ([], ""), "no answer, no rows and no label")
     expect(PLAIN_PATH.fullmatch("/Users/me/.clonk/bin/clonk") and not PLAIN_PATH.fullmatch("/tmp/x'; rm -rf ~")
            and not PLAIN_PATH.fullmatch("relative/clonk") and not PLAIN_PATH.fullmatch("/a/b\n"),
