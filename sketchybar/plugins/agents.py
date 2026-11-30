@@ -2,22 +2,29 @@
 
     agents.py refresh      the badge and its card, from Clonk's chat list
     agents.py open <id>    show that chat in Clonk (a card row's click)
+    agents.py jump         show the chat that has waited longest (right-click)
     agents.py --self-test  the rules below, checked
 
 Clonk keeps every chat's sidebar status; its command line answers the whole
 list in one local call (`clonk chats --json`, about 30 ms): `working` is busy,
-`awaitingInput` is an agent asking you something (a question or a permission).
-Finished, idle and errored chats are not counted: the badge is what needs you
-or is still going, nothing else.
+`awaitingInput` is an agent asking you something (a question or a permission),
+`errored` is one that stopped on an error.
 
-On the bar: a robot glyph and the busy count in white, then a pink dot and the
-waiting count when anything waits. The badge goes away when nothing is busy
-and nothing waits (absent beats idle), and only redraws when a number or a
-chat in the card changed. The card lists the waiting chats first, in pink,
-then the busy ones; a click on a row opens that chat in Clonk.
+On the bar: a robot and the busy count in white; then, with room between them,
+a pink dot and the waiting count when anything waits. Errors are not counted
+there: a chat that failed hours ago would keep the badge up for good. The badge
+goes away when nothing is busy and nothing waits.
 
-The bar never starts Clonk: its CLI opens the app when it is not running, so
-it is only called while Clonk runs.
+The card is in order of what needs you: waiting chats first, with how long
+they have waited, then chats that failed in the last ERROR_WINDOW, then the
+busy ones. A row opens its chat; a right-click on the badge opens the one that
+has waited longest, so the usual case is one click from the bar.
+
+Everything moves the way the Claude card does: the badge fades in and out, a
+count that changes crossfades, the rows crossfade only what changed (through
+claude_accounts.render_rows and motionwatch's tween engine), and a tick that
+changes nothing sends nothing. The bar never starts Clonk: its CLI opens the
+app when it is not running, so it is only called while Clonk runs.
 """
 
 import json
@@ -26,36 +33,33 @@ import pathlib
 import re
 import subprocess
 import sys
+import time
+
+sys.dont_write_bytecode = True
+sys.path.append(str(pathlib.Path(__file__).resolve().parent))
+from claude_accounts import clear, finite, render_rows, write_private  # noqa: E402
 
 CLONK = pathlib.Path.home() / ".clonk" / "bin" / "clonk"
-STATE = pathlib.Path.home() / ".cache" / "sketchybar" / "agents-shown"
+CACHE = pathlib.Path.home() / ".cache" / "sketchybar"
+STATE = CACHE / "agents-shown"          # what the badge and card show now (sketchybarrc clears it)
 PLUGIN = pathlib.Path(__file__).resolve()
+MOTION = PLUGIN.parent.parent / "assets" / "motionwatch"
 ROWS = 5
-GLYPH = "\U000F06A9"            # nf-md-robot, from Hack Nerd Font
+GLYPH = "\U000F06A9"                    # nf-md-robot, from Hack Nerd Font
 DOT = "●"
 TEXT = "0xfff5f5f7"
-PINK = "0xffff6ac1"             # Kuro's pink, as in the Claude card
+MUTED = "0xff8e8e93"
+PINK = "0xffff6ac1"                     # Kuro's pink, as in the Claude card
+RED = "0xffff453a"
+ERROR_WINDOW = 3600                     # seconds a failed chat stays in the card
+FADE_IN, FADE_OUT = 220, 160            # ms: the badge coming and going
 CHAT_ID = re.compile(r"[0-9a-fA-F-]{8,64}")
 PLAIN_PATH = re.compile(r"/[A-Za-z0-9._/-]+")
-CONTEXT_CHARS = 28              # what fits the card's 176 pt context column
-
-
-def counts(chats):
-    """(busy chats, waiting chats), each a list of (id, god name, title)."""
-    busy, waiting = [], []
-    for chat in chats if isinstance(chats, list) else []:
-        if not isinstance(chat, dict) or not CHAT_ID.fullmatch(str(chat.get("id", ""))):
-            continue
-        row = (chat["id"], str(chat.get("godName") or ""), str(chat.get("name") or ""))
-        if chat.get("status") == "awaitingInput":
-            waiting.append(row)
-        elif chat.get("status") == "working":
-            busy.append(row)
-    return busy, waiting
+CONTEXT_CHARS = 28                      # what fits the card's 176 pt context column
 
 
 def plain(text):
-    return "".join(c for c in text if c.isprintable())
+    return "".join(c for c in str(text) if c.isprintable())
 
 
 def fit(text, width=CONTEXT_CHARS):
@@ -63,44 +67,102 @@ def fit(text, width=CONTEXT_CHARS):
     return text if len(text) <= width else text[: width - 1].rstrip() + "…"
 
 
-def badge(busy, waiting):
-    """The bar item: None to hide it, else {icon, label, label_on}."""
-    if not busy and not waiting:
-        return None
-    icon = GLYPH + (f" {len(busy)}" if busy else "")
-    return {"icon": icon, "label": f"{DOT} {len(waiting)}", "label_on": bool(waiting)}
+def ago(seconds):
+    """"now", "4 min", "1 h", "1 h 20 min"."""
+    minutes = int(max(0, seconds) // 60)
+    if minutes < 1:
+        return "now"
+    if minutes < 60:
+        return f"{minutes} min"
+    hours, rest = divmod(minutes, 60)
+    return f"{hours} h" + (f" {rest} min" if rest else "")
 
 
-def card(busy, waiting):
-    """The card's rows: (item, context, value, colour, chat id), waiting first."""
-    rows = [(cid, god, name, "waits", PINK) for cid, god, name in waiting]
-    rows += [(cid, god, name, "busy", TEXT) for cid, god, name in busy]
-    out = []
-    for n, (cid, god, name, value, colour) in enumerate(rows[:ROWS], start=1):
-        context = fit(f"{god} · {name}" if god else name)
-        out.append((f"agents.row{n}", context, value, colour, cid))
-    if len(rows) > ROWS:
-        last = out[-1]
-        out[-1] = (last[0], f"and {len(rows) - ROWS + 1} more", "", TEXT, "")
-    return out
-
-
-def sketchybar_args(shown, card_rows):
-    """All of it as one `sketchybar` call."""
-    if shown is None:
-        return ["--set", "agents", "drawing=off", "popup.drawing=off"]
-    args = ["--set", "agents", "drawing=on", f"icon={shown['icon']}", f"label={shown['label']}",
-            f"label.drawing={'on' if shown['label_on'] else 'off'}"]
-    for n in range(1, ROWS + 1):
-        row = next((r for r in card_rows if r[0] == f"agents.row{n}"), None)
-        if row is None:
-            args += ["--set", f"agents.row{n}", "drawing=off"]
+def sort_out(chats, now):
+    """(busy, waiting, failed), each a list of (id, god name, title, seconds since
+    its last message), waiting longest first, failed only within ERROR_WINDOW."""
+    busy, waiting, failed = [], [], []
+    for chat in chats if isinstance(chats, list) else []:
+        if not isinstance(chat, dict) or not CHAT_ID.fullmatch(str(chat.get("id", ""))):
             continue
-        item, context, value, colour, cid = row
-        click = f"/usr/bin/python3 -I '{PLUGIN}' open '{cid}'" if cid else ""
-        args += ["--set", item, "drawing=on", f"icon={context}", f"label={value}",
-                 f"label.color={colour}", f"click_script={click}"]
-    return args
+        last = finite(chat.get("lastMessageAt"), 0, 1e14)
+        since = now - last / 1000 if last else 0
+        row = (chat["id"], plain(chat.get("godName") or ""), plain(chat.get("name") or ""), max(0, since))
+        status = chat.get("status")
+        if status == "awaitingInput":
+            waiting.append(row)
+        elif status == "working":
+            busy.append(row)
+        elif status == "errored" and last and since <= ERROR_WINDOW:
+            failed.append(row)
+    waiting.sort(key=lambda r: -r[3])
+    failed.sort(key=lambda r: r[3])
+    return busy, waiting, failed
+
+
+def badge(busy, waiting):
+    """The bar item: {"drawing": False}, or what it shows."""
+    if not busy and not waiting:
+        return {"drawing": False}
+    return {"drawing": True, "icon": GLYPH + (f" {len(busy)}" if busy else ""),
+            "label": f"{DOT} {len(waiting)}", "label_on": bool(waiting)}
+
+
+def card(busy, waiting, failed):
+    """The card's rows as {item: state}, in order of what needs you."""
+    entries = [(cid, god, name, f"waits {ago(since)}", PINK) for cid, god, name, since in waiting]
+    entries += [(cid, god, name, "failed", RED) for cid, god, name, _ in failed]
+    entries += [(cid, god, name, "busy", TEXT) for cid, god, name, _ in busy]
+    rows = {}
+    for n in range(1, ROWS + 1):
+        item = f"agents.row{n}"
+        if n > len(entries):
+            rows[item] = {"drawing": False}
+        elif n == ROWS and len(entries) > ROWS:
+            rows[item] = {"drawing": True, "icon": f"and {len(entries) - ROWS + 1} more", "label": "",
+                          "color": TEXT, "click": ""}
+        else:
+            cid, god, name, value, colour = entries[n - 1]
+            rows[item] = {"drawing": True, "icon": fit(f"{god} · {name}" if god else name),
+                          "label": value, "color": colour,
+                          "click": f"/usr/bin/python3 -I '{PLUGIN}' open '{cid}'"}
+    return rows
+
+
+def badge_motion(new, old):
+    """(--set arguments now, tween groups) taking the badge from `old` to `new`:
+    it fades in and out, a changed count crossfades, the pink part comes and goes."""
+    now_args, tweens = [], []
+    item = "agents"
+    if not new.get("drawing"):
+        if old.get("drawing"):
+            tweens += [item, "icon.color", "-", clear(TEXT), "0", str(FADE_OUT), "out",
+                       item, "label.color", "-", clear(PINK), "0", str(FADE_OUT), "out",
+                       item, "popup.drawing", "=", "off", "0", "0", "linear",
+                       item, "drawing", "=", "off", str(FADE_OUT), "0", "linear"]
+        return now_args, tweens
+    if not old.get("drawing"):
+        now_args += ["--set", item, "drawing=on", f"icon={new['icon']}", f"label={new['label']}",
+                     f"label.drawing={'on' if new['label_on'] else 'off'}",
+                     f"icon.color={clear(TEXT)}", f"label.color={clear(PINK)}"]
+        tweens += [item, "icon.color", clear(TEXT), TEXT, "0", str(FADE_IN), "out",
+                   item, "label.color", clear(PINK), PINK, "0", str(FADE_IN), "out"]
+        return now_args, tweens
+    if new["icon"] != old.get("icon"):
+        tweens += [item, "icon.color", "-", clear(TEXT), "0", "110", "out",
+                   item, "icon", "=", new["icon"], "110", "0", "linear",
+                   item, "icon.color", clear(TEXT), TEXT, "110", "200", "out"]
+    if new["label_on"] and not old.get("label_on"):
+        now_args += ["--set", item, "label.drawing=on", f"label={new['label']}", f"label.color={clear(PINK)}"]
+        tweens += [item, "label.color", clear(PINK), PINK, "0", str(FADE_IN), "out"]
+    elif not new["label_on"] and old.get("label_on"):
+        tweens += [item, "label.color", "-", clear(PINK), "0", "110", "out",
+                   item, "label.drawing", "=", "off", "110", "0", "linear"]
+    elif new["label_on"] and new["label"] != old.get("label"):
+        tweens += [item, "label.color", "-", clear(PINK), "0", "110", "out",
+                   item, "label", "=", new["label"], "110", "0", "linear",
+                   item, "label.color", clear(PINK), PINK, "110", "200", "out"]
+    return now_args, tweens
 
 
 def clonk_running():
@@ -120,34 +182,57 @@ def chat_list():
     return data if isinstance(data, list) else data.get("chats", [])
 
 
+def apply(now_args, tweens, final_args):
+    if now_args:
+        subprocess.run(["sketchybar", *now_args], timeout=5)
+    if tweens:
+        try:
+            ok = subprocess.run([str(MOTION), "tween", *tweens], timeout=5, capture_output=True).returncode == 0
+        except (OSError, subprocess.SubprocessError):
+            ok = False
+        if not ok:      # no motionwatch: the end state, without the motion
+            subprocess.run(["sketchybar", *final_args], timeout=5)
+
+
+def final_args(shown, rows):
+    """The end state as plain --set arguments, for when there is no motion."""
+    if not shown.get("drawing"):
+        args = ["--set", "agents", "drawing=off", "popup.drawing=off"]
+    else:
+        args = ["--set", "agents", "drawing=on", f"icon={shown['icon']}", f"label={shown['label']}",
+                f"icon.color={TEXT}", f"label.color={PINK}",
+                f"label.drawing={'on' if shown['label_on'] else 'off'}"]
+    for item, row in rows.items():
+        if row.get("drawing"):
+            args += ["--set", item, "drawing=on", f"icon={row['icon']}", f"label={row['label']}",
+                     f"label.color={row['color']}", f"click_script={row.get('click', '')}"]
+        else:
+            args += ["--set", item, "drawing=off"]
+    return args
+
+
 def refresh():
     if not PLAIN_PATH.fullmatch(str(PLUGIN)) or not os.access(CLONK, os.X_OK):
         return
-    shown, card_rows = None, []
+    shown, rows = {"drawing": False}, card([], [], [])
     if clonk_running():
         try:
-            busy, waiting = counts(chat_list())
+            busy, waiting, failed = sort_out(chat_list(), time.time())
         except Exception:
             return              # an odd answer leaves the badge as it was
-        shown, card_rows = badge(busy, waiting), card(busy, waiting)
-    args = sketchybar_args(shown, card_rows)
-    digest = json.dumps(args)
+        shown, rows = badge(busy, waiting), card(busy, waiting, failed)
     try:
-        if STATE.read_text(encoding="utf-8") == digest:
-            return              # nothing changed: nothing sent
-    except OSError:
-        pass
-    try:
-        subprocess.run(["sketchybar", *args], timeout=5)
-    except (OSError, subprocess.SubprocessError):
-        return
-    try:
-        STATE.parent.mkdir(parents=True, exist_ok=True)
-        tmp = STATE.with_name(f".{STATE.name}.{os.getpid()}")
-        tmp.write_text(digest, encoding="utf-8")
-        os.replace(tmp, STATE)
-    except OSError:
-        pass
+        previous = json.loads(STATE.read_text(encoding="utf-8"))
+        previous = previous if isinstance(previous, dict) else {}
+    except (OSError, ValueError, RecursionError):
+        previous = {}
+    new = {"agents": shown, **rows}
+    if new == previous:
+        return                  # nothing changed: nothing sent
+    now_args, tweens = badge_motion(shown, previous.get("agents") or {})
+    row_now, row_tweens = render_rows(rows, {k: v for k, v in previous.items() if k != "agents"})
+    apply(now_args + row_now, tweens + row_tweens, final_args(shown, rows))
+    write_private(STATE, json.dumps(new))
 
 
 def open_chat(chat_id):
@@ -159,6 +244,17 @@ def open_chat(chat_id):
     return 0
 
 
+def jump():
+    """Open the chat that has waited longest; 1 when nothing waits."""
+    if not os.access(CLONK, os.X_OK) or not clonk_running():
+        return 1
+    try:
+        _, waiting, _ = sort_out(chat_list(), time.time())
+    except Exception:
+        return 1
+    return open_chat(waiting[0][0]) if waiting else 1
+
+
 def self_test():
     failures = 0
 
@@ -168,36 +264,66 @@ def self_test():
             failures += 1
             print(f"agents: self-test failed: {name}", file=sys.stderr)
 
+    now = 1_800_000_000
+    ms = lambda seconds_ago: (now - seconds_ago) * 1000
     chats = [
-        {"id": "aaaaaaaa-1", "godName": "Zeus", "name": "Deploy", "status": "working"},
-        {"id": "bbbbbbbb-2", "godName": "Hera", "name": "Asks a question", "status": "awaitingInput"},
-        {"id": "cccccccc-3", "godName": "Ares", "name": "Done", "status": "idle"},
-        {"id": "dddddddd-4", "godName": "Pan", "name": "Broke", "status": "errored"},
+        {"id": "aaaaaaaa-1", "godName": "Zeus", "name": "Deploy", "status": "working", "lastMessageAt": ms(5)},
+        {"id": "bbbbbbbb-2", "godName": "Hera", "name": "Asks a question", "status": "awaitingInput",
+         "lastMessageAt": ms(240)},
+        {"id": "bbbbbbbb-3", "godName": "Iris", "name": "Asks earlier", "status": "awaitingInput",
+         "lastMessageAt": ms(4000)},
+        {"id": "cccccccc-3", "godName": "Ares", "name": "Done", "status": "idle", "lastMessageAt": ms(10)},
+        {"id": "dddddddd-4", "godName": "Pan", "name": "Broke just now", "status": "errored", "lastMessageAt": ms(60)},
+        {"id": "dddddddd-5", "godName": "Eris", "name": "Broke yesterday", "status": "errored",
+         "lastMessageAt": ms(90000)},
         {"id": "x'; rm -rf ~", "godName": "Evil", "name": "Bad id", "status": "working"},
         "junk",
     ]
-    busy, waiting = counts(chats)
-    expect([c[0] for c in busy] == ["aaaaaaaa-1"] and [c[0] for c in waiting] == ["bbbbbbbb-2"],
-           "busy is working, waiting is awaitingInput; idle, errored and odd ids do not count")
-    expect(badge([], []) is None, "nothing busy, nothing waiting: the badge goes away")
-    expect(badge(busy, []) == {"icon": f"{GLYPH} 1", "label": f"{DOT} 0", "label_on": False},
-           "busy only: the robot and the count, no pink")
-    expect(badge([], waiting) == {"icon": GLYPH, "label": f"{DOT} 1", "label_on": True},
+    busy, waiting, failed = sort_out(chats, now)
+    expect([c[0] for c in busy] == ["aaaaaaaa-1"], "busy is working; idle and odd ids do not count")
+    expect([c[0] for c in waiting] == ["bbbbbbbb-3", "bbbbbbbb-2"], "waiting, longest first")
+    expect([c[0] for c in failed] == ["dddddddd-4"], "a failure from the last hour shows, yesterday's does not")
+    expect(badge([], []) == {"drawing": False}, "nothing busy, nothing waiting: the badge goes away")
+    expect(badge(busy, [])["icon"] == f"{GLYPH} 1" and not badge(busy, [])["label_on"], "busy only: no pink")
+    expect(badge([], waiting) == {"drawing": True, "icon": GLYPH, "label": f"{DOT} 2", "label_on": True},
            "waiting only: the robot and the pink count")
-    rows = card(busy, waiting)
-    expect(rows[0][2:4] == ("waits", PINK) and rows[1][2:4] == ("busy", TEXT), "waiting first, in pink")
-    expect(rows[0][1] == "Hera · Asks a question", "god name and title")
-    long = card([(f"eeeeeeee-{i}", "Odin", "A very long chat title that will not fit") for i in range(7)], [])
-    expect(len(long) == ROWS and long[-1][1] == "and 3 more" and long[-1][4] == "",
+    rows = card(busy, waiting, failed)
+    order = [rows[f"agents.row{n}"]["label"] for n in range(1, 5)]
+    expect(order == ["waits 1 h 6 min", "waits 4 min", "failed", "busy"], "what needs you first, with how long")
+    expect(rows["agents.row1"]["color"] == PINK and rows["agents.row3"]["color"] == RED, "waiting pink, failed red")
+    expect(rows["agents.row1"]["click"] == f"/usr/bin/python3 -I '{PLUGIN}' open 'bbbbbbbb-3'", "a row opens its chat")
+    expect(rows["agents.row5"] == {"drawing": False}, "unused rows are hidden")
+    many = card([(f"eeeeeeee-{i}", "Odin", "A very long chat title that will not fit", 0) for i in range(7)], [], [])
+    expect(many["agents.row5"]["icon"] == "and 3 more" and many["agents.row5"]["click"] == "",
            "past five rows, the last says how many more and opens nothing")
-    expect(all(len(r[1]) <= CONTEXT_CHARS for r in long), "titles are cut to the column")
+    expect(all(len(r["icon"]) <= CONTEXT_CHARS for r in many.values()), "titles are cut to the column")
     expect(fit("Line\nbreak‮") == "Linebreak", "no control characters in the card")
-    args = sketchybar_args(badge(busy, waiting), rows)
-    expect("label.drawing=on" in args and f"click_script=/usr/bin/python3 -I '{PLUGIN}' open 'bbbbbbbb-2'" in args,
-           "a row opens its own chat")
-    expect(sketchybar_args(None, []) == ["--set", "agents", "drawing=off", "popup.drawing=off"],
-           "hidden badge, closed card")
-    expect(counts({"chats": 1}) == ([], []) and counts(None) == ([], []), "an odd list is no agents")
+    expect([ago(s) for s in (5, 61, 3600, 4000)] == ["now", "1 min", "1 h", "1 h 6 min"], "durations read short")
+
+    # Motion: in, a count crossfades, the pink part comes and goes, out; idle sends nothing.
+    shown = badge(busy, [])
+    now_args, tweens = badge_motion(shown, {})
+    expect("drawing=on" in now_args and f"icon.color={clear(TEXT)}" in now_args
+           and tweens[:7] == ["agents", "icon.color", clear(TEXT), TEXT, "0", str(FADE_IN), "out"],
+           "the badge fades in from clear")
+    expect(badge_motion(shown, shown) == ([], []), "nothing changed: nothing moves")
+    more = badge(busy * 2, [])
+    _, tweens = badge_motion(more, shown)
+    groups = [tweens[i:i + 7] for i in range(0, len(tweens), 7)]
+    expect(["agents", "icon", "=", more["icon"], "110", "0", "linear"] in groups, "a changed count crossfades")
+    asking = badge(busy, waiting)
+    now_args, tweens = badge_motion(asking, shown)
+    expect("label.drawing=on" in now_args and tweens[-3:] == ["0", str(FADE_IN), "out"], "the pink part fades in")
+    _, tweens = badge_motion(shown, asking)
+    expect(["agents", "label.drawing", "=", "off", "110", "0", "linear"] in [tweens[i:i + 7] for i in range(0, len(tweens), 7)],
+           "and fades out before it is taken away")
+    _, tweens = badge_motion({"drawing": False}, shown)
+    expect(tweens[-7:] == ["agents", "drawing", "=", "off", str(FADE_OUT), "0", "linear"],
+           "the badge fades out, then goes")
+    expect(all(g[6] in ("out", "linear") for g in [tweens[i:i + 7] for i in range(0, len(tweens), 7)]),
+           "no bounce anywhere")
+    expect(sort_out({"chats": 1}, now) == ([], [], []) and sort_out(None, now) == ([], [], []),
+           "an odd list is no agents")
     return failures
 
 
@@ -207,9 +333,11 @@ def main(argv):
     if argv[1:] == ["refresh"]:
         refresh()
         return 0
+    if argv[1:] == ["jump"]:
+        return jump()
     if len(argv) == 3 and argv[1] == "open":
         return open_chat(argv[2])
-    print("usage: agents.py refresh | open <chat id> | --self-test", file=sys.stderr)
+    print("usage: agents.py refresh | open <chat id> | jump | --self-test", file=sys.stderr)
     return 2
 
 

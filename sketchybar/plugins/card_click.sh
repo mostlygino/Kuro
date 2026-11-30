@@ -46,5 +46,7 @@ case "$item" in
     [[ "$2" == https://* ]] && exec /usr/bin/open "$2"
     exec /opt/homebrew/bin/media-control toggle-play-pause ;;
   vitals)     exec "$PLUGINS/vitals.sh" open ;;
+  # The chat that has waited longest, in Clonk; the card when nothing waits.
+  agents)     /usr/bin/python3 -I "$PLUGINS/agents.py" jump || toggle_card ;;
   *)          toggle_card ;;
 esac
