@@ -701,31 +701,16 @@ done
 # row seeded with dashes would be a state nobody ever sees.
 
 # Claude accounts, only when local.sh names a switcher (CLAUDE_ACCOUNTS_CLI, see
-# plugins/claude_accounts.py): the live account in pink just left of the burst,
-# and a row per account in the card, a click on one switching to it. Filled by
-# the plugin every five minutes, on wake, and when the card opens (the
-# claude_accounts event, from on_open_claude.sh). The CLI's path rides along in
-# the script because a plugin does not inherit this shell's environment.
-claude_accounts=""
+# plugins/claude_accounts.py): a row per account in the card, the live one in
+# pink, a click on another switching to it. Rows only, nothing on the bar: the
+# badges sit on a measured chain of ink margins (above), and a label item put
+# into it on 2026-11-30 was drawn over the Tailscale shield. The first row
+# carries the script, run on the claude_accounts event, which claude_usage.sh
+# sends after every poll (five minutes, wake) and on_open_claude.sh when the
+# card opens. The CLI's path rides along in the script because a plugin does
+# not inherit this shell's environment.
 if badge_on claude && [[ "$CLAUDE_ACCOUNTS_CLI" =~ '^/[A-Za-z0-9._/-]+$' && -x "$CLAUDE_ACCOUNTS_CLI" ]]; then
-  claude_accounts="CLAUDE_ACCOUNTS_CLI='$CLAUDE_ACCOUNTS_CLI' /usr/bin/python3 -I '$PLUGIN_DIR/claude_accounts.py' refresh"
   sketchybar --add event claude_accounts
-  sketchybar --add item claude_acct right \
-    --set claude_acct \
-      drawing=off \
-      display=1 \
-      update_freq=300 \
-      icon.drawing=off \
-      label.font="$BAR_FONT:$BAR_FONT_WEIGHT:11.0" \
-      label.color=0xffff6ac1 \
-      label.padding_left=0 \
-      label.padding_right=0 \
-      padding_left=0 \
-      padding_right=5 \
-      background.drawing=off \
-      script="$claude_accounts" \
-      click_script="$PLUGIN_DIR/card_click.sh claude" \
-    --subscribe claude_acct system_woke claude_accounts
   for n in 1 2 3; do
     sketchybar --add item "claude.acct$n" popup.claude \
       --set "claude.acct$n" \
@@ -746,6 +731,9 @@ if badge_on claude && [[ "$CLAUDE_ACCOUNTS_CLI" =~ '^/[A-Za-z0-9._/-]+$' && -x "
         label.padding_right="$CARD_TEXT_PAD" \
         background.drawing=off
   done
+  sketchybar --set claude.acct1 \
+      script="CLAUDE_ACCOUNTS_CLI='$CLAUDE_ACCOUNTS_CLI' /usr/bin/python3 -I '$PLUGIN_DIR/claude_accounts.py' refresh" \
+    --subscribe claude.acct1 claude_accounts
 fi
 
 # Vitals, between the keep-awake capsule and the Claude burst: how hard the Mac
@@ -1190,7 +1178,6 @@ for b in "${BADGE_ORDER[@]}"; do
 done
 badges_on=()
 for b in "${BADGE_ORDER[@]}"; do badge_on "$b" && badges_on+=("$b"); done
-[[ -n "$claude_accounts" ]] && badges_on+=(claude_acct)
 
 sketchybar --add bracket left_pill left_pad '/workspace\..*/' '/front_app\..*/' \
   --set left_pill "${pill[@]}"

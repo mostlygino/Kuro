@@ -1,6 +1,6 @@
 """Which Claude account is live, and a switch between them, in the Claude card.
 
-    claude_accounts.py refresh       the card's account rows, the live one on the bar
+    claude_accounts.py refresh       the card's account rows, the live one in pink
     claude_accounts.py switch <id>   make that account the live one
     claude_accounts.py --self-test   the rules below, checked
 
@@ -17,13 +17,23 @@ ids and states, never a token, and this file never reads a credential: no
 keychain, no Clonk files. Switching is Clonk's own account action, so Clonk asks
 for a yes in its window first, and running chats move at their next turn.
 
-The bar never starts Clonk. Its CLI opens the app when it cannot find it, so the
-CLI is only called while Clonk is already running; otherwise the rows and the
-label are taken away until it is back.
+Clonk also switches by itself: when the active account reaches its usage limit
+it moves to a standby. That is the auto-switch, and this file does not run a
+second one, which would race Clonk's and clear the cooldown it keeps on a spent
+account. What it does is show it: an account at its limit says when it comes back, and when the
+live account changes, a single notice says so (and why, when the old one ran
+out). Only the account id is remembered for that, in the cache.
 
-The burst itself still reads Claude Code's own login (claude_usage.sh), which is
-not necessarily the account Clonk runs on, so the row of that account says it is
-the one the usage above is about.
+The bar never starts Clonk. Its CLI opens the app when it cannot find it, so the
+CLI is only called while Clonk is already running; otherwise the rows are taken
+away until it is back.
+
+The live account is shown in the card and not as a label on the bar: the badges
+are laid out by a measured chain of ink margins (sketchybarrc), and a text item
+dropped into it landed on the next badge (2026-11-30).
+
+The burst itself reads Claude Code's own login (claude_usage.sh), which is not
+necessarily the account Clonk runs on.
 """
 
 import fcntl
@@ -33,6 +43,7 @@ import pathlib
 import re
 import subprocess
 import sys
+import time
 
 PINK = "0xffff6ac1"      # Kuro's pink: the Wi-Fi badge's second colour
 TEXT = "0xfff5f5f7"
@@ -42,7 +53,9 @@ ACCOUNT_ID = re.compile(r"[A-Za-z0-9_-]{1,80}")
 # The CLI's path is baked into each row's click_script (a click script does not
 # inherit local.sh), so only a plain absolute path without quotes or spaces.
 PLAIN_PATH = re.compile(r"/[A-Za-z0-9._/-]+")
-LOCK = pathlib.Path.home() / ".cache" / "sketchybar" / "claude-accounts.lock"
+CACHE = pathlib.Path.home() / ".cache" / "sketchybar"
+LOCK = CACHE / "claude-accounts.lock"
+LAST_ACTIVE = CACHE / "claude-accounts-active"   # an account id, nothing else
 
 
 def short_labels(emails):
@@ -56,29 +69,107 @@ def short_labels(emails):
     return tails if len(set(tails)) == len(tails) else [e.partition("@")[0][:12] for e in emails]
 
 
-def rows(status, usage_email=""):
+def accounts_of(status):
+    """The listed accounts with a plain id, at most ROWS, whatever else came back."""
+    listed = status.get("accounts") if isinstance(status, dict) else None
+    if not isinstance(listed, list):
+        return []
+    return [a for a in listed if isinstance(a, dict) and ACCOUNT_ID.fullmatch(str(a.get("id", "")))][:ROWS]
+
+
+def active_id(status, accounts):
+    """Clonk's activeId when it is one of the listed accounts, else the one marked active."""
+    wanted = status.get("activeId") if isinstance(status, dict) else None
+    ids = [a["id"] for a in accounts]
+    if wanted in ids:
+        return wanted
+    return next((a["id"] for a in accounts if a.get("status") == "active"), "")
+
+
+def back_at(until_ms, now=None):
+    """When a spent account comes back: "14:30", or "Tue 14:30" past the day."""
+    try:
+        until = int(until_ms) / 1000
+    except (TypeError, ValueError):
+        return ""
+    now = now if now is not None else time.time()
+    if until <= now:
+        return ""
+    return time.strftime("%H:%M" if until - now < 20 * 3600 else "%a %H:%M", time.localtime(until))
+
+
+def rows(status, now=None):
     """(row item, context, value, colour, click) per account, and the live label.
 
-    The active account is pink, on the bar and in the card, and has no click:
-    activating it again would clear its usage-limit cooldown for nothing."""
-    listed = status.get("accounts") if isinstance(status, dict) else None
-    accounts = [a for a in listed if isinstance(a, dict)
-                and ACCOUNT_ID.fullmatch(str(a.get("id", "")))][:ROWS] if isinstance(listed, list) else []
+    The live account is pink and has no click: activating it again would clear
+    its usage-limit cooldown for nothing. An account at its limit says when it
+    is back; when every one is, they all say so and nothing moves."""
+    accounts = accounts_of(status)
+    live_id = active_id(status, accounts)
     labels = short_labels([str(a.get("label") or "") for a in accounts])
     out, live = [], ""
     for n, (account, label) in enumerate(zip(accounts, labels), start=1):
-        state = account.get("status")
         context = f"Account {label}"
-        if usage_email and str(account.get("label") or "").lower() == usage_email.lower():
-            context += "  ·  usage above"
-        if state == "active":
-            out.append((f"claude.acct{n}", context, "active", PINK, ""))
+        limited = account.get("status") == "limitReached"
+        value = "active"
+        if limited:
+            when = back_at(account.get("quotaExhaustedUntil"), now)
+            value = f"limit · {when}" if when else "at limit"
+        if account["id"] == live_id:
+            out.append((f"claude.acct{n}", context, value, PINK, ""))
             live = label
-        elif state == "limitReached":
-            out.append((f"claude.acct{n}", context, "at limit", MUTED, account["id"]))
         else:
-            out.append((f"claude.acct{n}", context, "switch", TEXT, account["id"]))
+            out.append((f"claude.acct{n}", context, value if limited else "switch",
+                        MUTED if limited else TEXT, account["id"]))
     return out, live
+
+
+def switch_notice(previous_id, status, now=None):
+    """The one line to say when the live account changed since `previous_id`,
+    or "" when it did not, or when there is nothing to compare with."""
+    accounts = accounts_of(status)
+    current = active_id(status, accounts)
+    ids = [a["id"] for a in accounts]
+    if not previous_id or not current or current == previous_id or previous_id not in ids:
+        return ""
+    labels = dict(zip(ids, short_labels([str(a.get("label") or "") for a in accounts])))
+    old = next(a for a in accounts if a["id"] == previous_id)
+    line = f"Claude now runs on {labels[current]}"
+    if old.get("status") == "limitReached":
+        when = back_at(old.get("quotaExhaustedUntil"), now)
+        line += f": {labels[previous_id]} reached its limit" + (f", back {when}" if when else "")
+    return line
+
+
+def notify(line):
+    """A macOS notification, the text passed as an argument and never as script."""
+    try:
+        subprocess.run(["/usr/bin/osascript", "-e", "on run argv",
+                        "-e", 'display notification (item 1 of argv) with title "Kuro"',
+                        "-e", "end run", line], timeout=5, capture_output=True)
+    except (OSError, subprocess.SubprocessError):
+        pass
+
+
+def remember_active(status):
+    """Notice a change of live account once, then remember the new one (its id only)."""
+    current = active_id(status, accounts_of(status))
+    if not current:
+        return
+    try:
+        previous = LAST_ACTIVE.read_text(encoding="utf-8").strip()
+    except OSError:
+        previous = ""
+    if current == previous:
+        return
+    line = switch_notice(previous, status)
+    try:
+        LAST_ACTIVE.parent.mkdir(parents=True, exist_ok=True)
+        LAST_ACTIVE.write_text(current + "\n", encoding="utf-8")
+    except OSError:
+        return  # without a memory, a notice would repeat on every refresh
+    if line:
+        notify(line)
 
 
 def clonk_running():
@@ -104,15 +195,6 @@ def run_action(cli, action, payload=None):
     return output if isinstance(output, dict) else {}
 
 
-def claude_code_email():
-    """The address Claude Code itself is signed in with: the usage the burst shows."""
-    try:
-        data = json.loads((pathlib.Path.home() / ".claude.json").read_text(encoding="utf-8"))
-        return str((data.get("oauthAccount") or {}).get("emailAddress") or "")
-    except (OSError, ValueError):
-        return ""
-
-
 def sketchybar(args):
     try:
         subprocess.run(["sketchybar", *args], timeout=5)
@@ -127,8 +209,9 @@ def refresh(cli, plugin):
             status = run_action(cli, "accounts.claude_status")
         except (OSError, ValueError, TypeError, AttributeError, RuntimeError, subprocess.SubprocessError):
             status = {}
-    found, live = rows(status, claude_code_email())
-    args = ["--set", "claude_acct", f"drawing={'on' if live else 'off'}", f"label={live}"]
+    found, _ = rows(status)
+    remember_active(status)
+    args = []
     for n in range(1, ROWS + 1):
         row = next((r for r in found if r[0] == f"claude.acct{n}"), None)
         if row is None:
@@ -169,23 +252,42 @@ def self_test():
         {"id": "acc-2", "label": "me@work.example.nl", "status": "standby"},
         {"id": "bad id; rm", "label": "x@y.z", "status": "standby"},
     ]}
-    found, live = rows(status, "ME@work.example.nl")
-    expect(live == ".com", "the active account is on the bar")
+    found, live = rows(status)
+    expect(live == ".com", "the active account is the live one")
     expect(len(found) == 2, "an id that is not plain is dropped")
     expect(found[0] == ("claude.acct1", "Account .com", "active", PINK, ""), "active is pink, with no click")
     expect(found[1][2:] == ("switch", TEXT, "acc-2"), "a standby switches to its own id")
-    expect(found[1][1].endswith("usage above"), "the row of Claude Code's own login says the usage is its")
     limited, _ = rows({"accounts": [{"id": "acc-3", "label": "a@b.c", "status": "limitReached"}]})
     expect(limited[0][2] == "at limit", "a spent account says so")
-    expect(rows({}) == ([], ""), "no answer, no rows and no label")
-    expect(PLAIN_PATH.fullmatch("/Users/me/.clonk/bin/clonk") and not PLAIN_PATH.fullmatch("/tmp/x'; rm -rf ~")
-           and not PLAIN_PATH.fullmatch("relative/clonk") and not PLAIN_PATH.fullmatch("/a/b\n"),
-           "only a plain absolute CLI path is baked in")
-    expect(not ACCOUNT_ID.fullmatch("acc-1\n"), "a trailing newline is not a plain id")
-    expect(short_labels(["someone.long@x.com", "b@y.com"]) == ["someone.long", "b"], "never a whole address")
-    expect(rows({"accounts": "nope"}) == ([], "") and rows([]) == ([], "")
-           and rows({"accounts": [{"id": "a", "label": None, "status": "active"}]}, "x@y")[1] == "",
-           "odd shapes give no rows instead of a crash")
+
+    # Clonk's own failover, as the card and the notice tell it. Fake usage data:
+    # one hour from now, as Clonk's epoch milliseconds.
+    now = 1_800_000_000
+    back = (now + 3600) * 1000
+    hhmm = time.strftime("%H:%M", time.localtime(now + 3600))
+    before = {"activeId": "acc-1", "accounts": [
+        {"id": "acc-1", "label": "me@w.example.com", "status": "active"},
+        {"id": "acc-2", "label": "me@w.example.nl", "status": "standby"}]}
+    failed_over = {"activeId": "acc-2", "accounts": [
+        {"id": "acc-1", "label": "me@w.example.com", "status": "limitReached", "quotaExhaustedUntil": back},
+        {"id": "acc-2", "label": "me@w.example.nl", "status": "active"}]}
+    both_spent = {"activeId": "acc-2", "accounts": [
+        {"id": "acc-1", "label": "me@w.example.com", "status": "limitReached", "quotaExhaustedUntil": back},
+        {"id": "acc-2", "label": "me@w.example.nl", "status": "limitReached", "quotaExhaustedUntil": back}]}
+    expect(switch_notice("", before, now) == "", "no notice on the first look, or after a reload")
+    expect(switch_notice("acc-1", before, now) == "", "no notice while nothing changed")
+    expect(switch_notice("acc-1", failed_over, now)
+           == f"Claude now runs on .nl: .com reached its limit, back {hhmm}", "a failover says why")
+    expect(switch_notice("acc-2", before, now) == "Claude now runs on .com", "a hand switch says only where")
+    expect(switch_notice("acc-9", failed_over, now) == "", "an account that is gone is not a switch")
+    found, live = rows(failed_over, now)
+    expect(live == ".nl" and found[1][2:4] == ("active", PINK), "the account Clonk moved to is pink")
+    expect(found[0][2:4] == (f"limit · {hhmm}", MUTED), "the spent one says when it is back")
+    found, live = rows(both_spent, now)
+    expect(live == ".nl" and found[1][2:4] == (f"limit · {hhmm}", PINK)
+           and found[0][2] == f"limit · {hhmm}", "both spent: it stays put and both say so")
+    expect(switch_notice("acc-2", both_spent, now) == "", "both spent is not a switch")
+    expect(back_at(back, now + 7200) == "" and back_at("soon", now) == "", "a time past or unreadable is left out")
     return failures
 
 

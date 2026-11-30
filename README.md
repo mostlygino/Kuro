@@ -71,8 +71,11 @@ piece of Wi-Fi that macOS now treats as location data.
 - **Your music service a right-click away**: set `MUSIC_URL` (say Tidal) and a
   right-click on the disc opens it; with nothing playing the pill wears its mark.
 - **Claude account switcher**: with `CLAUDE_ACCOUNTS_CLI` set to Clonk's CLI, the
-  live account shows in pink beside the burst and the Claude card switches
-  between your accounts; Clonk keeps the logins in the keychain and asks first.
+  Claude card lists your accounts with the live one in pink, and a click switches;
+  Clonk keeps the logins in the keychain and asks first.
+- **Auto-switch, shown**: when the live account hits its limit Clonk moves to the
+  other one by itself; the card says when the spent one is back, and one notice
+  says it switched.
 - **The vitals ghost**: one pixel ghost whose colour is how hard the Mac is
   working; click for the numbers, right-click for Mole.
 - **Window layouts per screen**: Columns, Rows or Side with ⌥⌘ 1, 2, 3; extra

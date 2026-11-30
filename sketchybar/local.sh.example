@@ -15,7 +15,8 @@
 
 # Switch between your Claude accounts from the Claude card, through Clonk, which
 # holds the logins in the keychain and switches them itself (it asks you first).
-# The live account shows in pink beside the burst. Off when unset.
+# The card shows the live account in pink, when a spent one is back, and a
+# notice when Clonk moves to another account at a limit. Off when unset.
 # export CLAUDE_ACCOUNTS_CLI="$HOME/.clonk/bin/clonk"
 
 # What clicking the app name beside the workspaces does. Nothing by default;

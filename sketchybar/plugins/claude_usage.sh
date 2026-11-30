@@ -215,6 +215,11 @@ print -r -- "$EPOCHSECONDS" > "$CACHE_DIR/.tick"
 # that window resets.
 "${0:A:h}/popup_rows.sh" "$DETAIL_FILE"
 
+# The account rows (plugins/claude_accounts.py) ride on this poll rather than a
+# loop of their own: every five minutes and on wake, whatever the usage call
+# does next. Nothing listens unless local.sh set up the account switcher.
+sketchybar --trigger claude_accounts 2>/dev/null
+
 log_line() {
   mkdir -p "$CACHE_DIR"
   print -r -- "$(date '+%Y-%m-%d %H:%M:%S') $*" >> "$LOG_FILE"
