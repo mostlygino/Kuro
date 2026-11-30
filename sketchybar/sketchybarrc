@@ -597,6 +597,15 @@ done
 # the reset times for anyone who wants the exact edge. system_woke matters too:
 # the lid can be shut across most of a session, and the mark would otherwise sit
 # on a pre-sleep value until the next tick.
+#
+# With the account switcher on (CLAUDE_ACCOUNTS_CLI in local.sh, a plain path
+# only), the script reads the live account's usage from Clonk, and the path has
+# to ride along in the script: a plugin does not inherit this shell's
+# environment. claude_usage_now is how the card asks for a fresh reading.
+claude_accounts_env=""
+[[ "$CLAUDE_ACCOUNTS_CLI" =~ '^/[A-Za-z0-9._/-]+$' && -x "$CLAUDE_ACCOUNTS_CLI" ]] \
+  && claude_accounts_env="CLAUDE_ACCOUNTS_CLI='$CLAUDE_ACCOUNTS_CLI' "
+sketchybar --add event claude_usage_now
 sketchybar --add item claude right \
   --set claude \
     drawing=off \
@@ -630,9 +639,9 @@ sketchybar --add item claude right \
     popup.background.shadow.color="$SHADOW_COLOR" \
     popup.background.shadow.distance=4 \
     popup.background.shadow.angle=270 \
-    script="$PLUGIN_DIR/claude_usage.sh" \
+    script="${claude_accounts_env}$PLUGIN_DIR/claude_usage.sh" \
     click_script="$PLUGIN_DIR/card_click.sh claude" \
-  --subscribe claude system_woke
+  --subscribe claude system_woke claude_usage_now
 
 # What the badge cannot say. The burst is eight rays of one number; these two
 # rows are the numbers it was made from, plus when each of them comes back.
@@ -709,7 +718,7 @@ done
 # sends after every poll (five minutes, wake) and on_open_claude.sh when the
 # card opens. The CLI's path rides along in the script because a plugin does
 # not inherit this shell's environment.
-if badge_on claude && [[ "$CLAUDE_ACCOUNTS_CLI" =~ '^/[A-Za-z0-9._/-]+$' && -x "$CLAUDE_ACCOUNTS_CLI" ]]; then
+if badge_on claude && [[ -n "$claude_accounts_env" ]]; then
   sketchybar --add event claude_accounts
   for n in 1 2 3; do
     sketchybar --add item "claude.acct$n" popup.claude \

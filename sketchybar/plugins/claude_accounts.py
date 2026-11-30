@@ -32,10 +32,13 @@ The live account is shown in the card and not as a label on the bar: the badges
 are laid out by a measured chain of ink margins (sketchybarrc), and a text item
 dropped into it landed on the next badge (2026-11-30).
 
-The burst itself reads Claude Code's own login (claude_usage.sh), which is not
-necessarily the account Clonk runs on.
+With the switcher on and Clonk running, the burst and the card's usage rows
+read the live account's usage from Clonk too (`usage.quotas`, live_usage below),
+so the pink row and the numbers above it are always the same account. Without
+Clonk, claude_usage.sh reads Claude Code's own login, as it always has.
 """
 
+import datetime
 import fcntl
 import json
 import os
@@ -195,6 +198,43 @@ def run_action(cli, action, payload=None):
     return output if isinstance(output, dict) else {}
 
 
+def usage_from_quotas(output):
+    """Clonk's `usage.quotas` answer for Claude, in the shape the usage endpoint
+    answers in ({"five_hour": {"utilization", "resets_at"}, "seven_day": ...}),
+    so claude_usage.sh draws the live account's usage the way it draws its own.
+    None when Claude is not in it or not ok: the caller keeps its last reading."""
+    providers = output.get("providers") if isinstance(output, dict) else None
+    claude = next((p for p in providers or [] if isinstance(p, dict) and p.get("provider") == "claude"), None)
+    if not claude or claude.get("status") != "ok" or claude.get("stale"):
+        return None
+    usage = {}
+    for window in claude.get("windows") or []:
+        if not isinstance(window, dict) or not isinstance(window.get("usedPct"), (int, float)):
+            continue
+        key = {"5h": "five_hour", "weekly": "seven_day"}.get(str(window.get("label", "")).lower())
+        if not key:
+            continue
+        resets = window.get("resetsAt")
+        usage[key] = {
+            "utilization": float(window["usedPct"]),
+            "resets_at": (datetime.datetime.fromtimestamp(resets / 1000, datetime.timezone.utc).isoformat()
+                          if isinstance(resets, (int, float)) else None),
+        }
+    # Both windows or nothing: a missing week would read as 0% used, and a
+    # spent week is what turns the burst into its blocked cross.
+    return usage if {"five_hour", "seven_day"} <= usage.keys() else None
+
+
+def live_usage(cli):
+    """The live account's usage, from Clonk, or None to fall back."""
+    if not PLAIN_PATH.fullmatch(cli or "") or not os.access(cli, os.X_OK) or not clonk_running():
+        return None
+    try:
+        return usage_from_quotas(run_action(cli, "usage.quotas", {"providers": ["claude"]}))
+    except Exception:   # an odd answer (an absurd reset time included) is no reading
+        return None
+
+
 def sketchybar(args):
     try:
         subprocess.run(["sketchybar", *args], timeout=5)
@@ -288,6 +328,36 @@ def self_test():
            and found[0][2] == f"limit · {hhmm}", "both spent: it stays put and both say so")
     expect(switch_notice("acc-2", both_spent, now) == "", "both spent is not a switch")
     expect(back_at(back, now + 7200) == "" and back_at("soon", now) == "", "a time past or unreadable is left out")
+
+    # The live account's usage, from Clonk's usage.quotas (fake data).
+    quotas = {"providers": [
+        {"provider": "codex", "status": "ok", "windows": [{"label": "5h", "usedPct": 99}]},
+        {"provider": "claude", "status": "ok", "windows": [
+            {"label": "5h", "usedPct": 30.0, "resetsAt": 1796059200287},
+            {"label": "Weekly", "usedPct": 5, "resetsAt": None}]}]}
+    usage = usage_from_quotas(quotas)
+    expect(usage and usage["five_hour"]["utilization"] == 30.0 and usage["seven_day"]["utilization"] == 5.0,
+           "Claude's windows, not another provider's")
+    expect(datetime.datetime.fromisoformat(usage["five_hour"]["resets_at"]).timestamp() == 1796059200.287,
+           "the reset comes through as the endpoint's ISO time")
+    expect(usage["seven_day"]["resets_at"] is None, "an unknown reset stays unknown")
+    expect(usage_from_quotas({"providers": [{"provider": "claude", "status": "error", "windows": []}]}) is None
+           and usage_from_quotas({"providers": [{"provider": "claude", "status": "ok", "stale": True,
+                                                 "windows": [{"label": "5h", "usedPct": 1}]}]}) is None
+           and usage_from_quotas({}) is None and usage_from_quotas([]) is None,
+           "an error, a stale reading or nothing at all is no reading")
+    expect(usage_from_quotas({"providers": [{"provider": "claude", "status": "ok",
+                                             "windows": [{"label": "5h", "usedPct": 1}]}]}) is None,
+           "a session without its week is no reading")
+    expect(rows({}) == ([], ""), "no answer, no rows and no label")
+    expect(PLAIN_PATH.fullmatch("/Users/me/.clonk/bin/clonk") and not PLAIN_PATH.fullmatch("/tmp/x'; rm -rf ~")
+           and not PLAIN_PATH.fullmatch("relative/clonk") and not PLAIN_PATH.fullmatch("/a/b\n"),
+           "only a plain absolute CLI path is baked in")
+    expect(not ACCOUNT_ID.fullmatch("acc-1\n"), "a trailing newline is not a plain id")
+    expect(short_labels(["someone.long@x.com", "b@y.com"]) == ["someone.long", "b"], "never a whole address")
+    expect(rows({"accounts": "nope"}) == ([], "") and rows([]) == ([], "")
+           and rows({"accounts": [{"id": "a", "label": None, "status": "active"}]})[1] == "",
+           "odd shapes give no rows instead of a crash")
     return failures
 
 

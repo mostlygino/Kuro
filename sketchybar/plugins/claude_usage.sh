@@ -238,7 +238,7 @@ except Exception:
 ' 2>/dev/null
 }
 
-result=$(/usr/bin/python3 - "$DETAIL_FILE" "$LOG_FILE" <<'PY' 2>"$error_sink"
+result=$(/usr/bin/python3 - "$DETAIL_FILE" "$LOG_FILE" "${0:A:h}" <<'PY' 2>"$error_sink"
 import datetime, json, os, pathlib, subprocess, sys, urllib.error, urllib.request
 
 # Claude's own clay orange, which is the point: on a bar whose whole palette is
@@ -270,40 +270,73 @@ def fail(reason, code="HIDE"):
     print(code)
     raise SystemExit(0)
 
-try:
-    raw = subprocess.run(
-        ["/usr/bin/security", "find-generic-password",
-         "-s", "Claude Code-credentials", "-w"],
-        capture_output=True, text=True, timeout=10,
-    )
-    oauth = json.loads(raw.stdout)["claudeAiOauth"]
-    token = oauth["accessToken"]
-except Exception as error:
-    fail(f"keychain: {error}")
+# With the account switcher on (CLAUDE_ACCOUNTS_CLI, local.sh) and Clonk
+# running, the usage is the live account's, from Clonk, so the burst and the
+# pink row in the card are the same account. Claude Code's own login can be a
+# different one: on 2026-11-30 the burst showed .nl's spent session (100%, an
+# empty red burst) while Clonk ran on .com at 30%. No token is read on this path.
+usage = None
+if os.environ.get("CLAUDE_ACCOUNTS_CLI"):
+    sys.dont_write_bytecode = True   # no __pycache__ in the repo
+    sys.path.append(sys.argv[3])
+    try:
+        import claude_accounts
+        cli = os.environ["CLAUDE_ACCOUNTS_CLI"]
+        # A path the switcher would refuse means the switcher is off.
+        clonk_up = bool(claude_accounts.PLAIN_PATH.fullmatch(cli) and os.access(cli, os.X_OK)
+                        and claude_accounts.clonk_running())
+    except Exception:
+        clonk_up = False
+    if clonk_up:
+        try:
+            usage = claude_accounts.live_usage(os.environ["CLAUDE_ACCOUNTS_CLI"])
+        except Exception:
+            usage = None
+        if usage is None:
+            # Clonk is up but had no reading: keep the last one rather than draw
+            # Claude Code's login, which may be the other account. Touching
+            # `last` makes the card's 30-second limit hold for this too.
+            try:
+                os.utime(pathlib.Path(sys.argv[1]).parent / "last")
+            except OSError:
+                pass
+            fail("clonk: no usage reading for the live account")
 
-# The access token lives about eight hours and this script only ever reads it:
-# Claude Code refreshes it, and only while Claude Code is running. Overnight it
-# simply runs out, so an expired token is its own answer rather than a 401.
-import time
-if int(oauth.get("expiresAt") or 0) // 1000 <= time.time():
-    fail("token expired", code="EXPIRED")
+if usage is None:
+    try:
+        raw = subprocess.run(
+            ["/usr/bin/security", "find-generic-password",
+             "-s", "Claude Code-credentials", "-w"],
+            capture_output=True, text=True, timeout=10,
+        )
+        oauth = json.loads(raw.stdout)["claudeAiOauth"]
+        token = oauth["accessToken"]
+    except Exception as error:
+        fail(f"keychain: {error}")
 
-try:
-    req = urllib.request.Request(
-        "https://api.anthropic.com/api/oauth/usage",
-        headers={"Authorization": "Bearer " + token,
-                 "anthropic-beta": "oauth-2025-04-20"},
-    )
-    with urllib.request.urlopen(req, timeout=8) as resp:
-        usage = json.load(resp)
-except urllib.error.HTTPError as error:
-    # Rate limited. Worth telling apart from any other failure, because the one
-    # thing that must not happen next is another request: the retry loop in
-    # sketchybarrc reads this and stops rather than digging in deeper.
-    code = {429: "RATELIMIT", 401: "EXPIRED"}.get(error.code, "HIDE")
-    fail(f"endpoint: {error}", code=code)
-except Exception as error:
-    fail(f"endpoint: {error}")
+    # The access token lives about eight hours and this script only ever reads it:
+    # Claude Code refreshes it, and only while Claude Code is running. Overnight it
+    # simply runs out, so an expired token is its own answer rather than a 401.
+    import time
+    if int(oauth.get("expiresAt") or 0) // 1000 <= time.time():
+        fail("token expired", code="EXPIRED")
+
+    try:
+        req = urllib.request.Request(
+            "https://api.anthropic.com/api/oauth/usage",
+            headers={"Authorization": "Bearer " + token,
+                     "anthropic-beta": "oauth-2025-04-20"},
+        )
+        with urllib.request.urlopen(req, timeout=8) as resp:
+            usage = json.load(resp)
+    except urllib.error.HTTPError as error:
+        # Rate limited. Worth telling apart from any other failure, because the one
+        # thing that must not happen next is another request: the retry loop in
+        # sketchybarrc reads this and stops rather than digging in deeper.
+        code = {429: "RATELIMIT", 401: "EXPIRED"}.get(error.code, "HIDE")
+        fail(f"endpoint: {error}", code=code)
+    except Exception as error:
+        fail(f"endpoint: {error}")
 
 def used_in(window):
     value = (usage.get(window) or {}).get("utilization")
