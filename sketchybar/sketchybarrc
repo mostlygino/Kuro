@@ -719,6 +719,9 @@ done
 # card opens. The CLI's path rides along in the script because a plugin does
 # not inherit this shell's environment.
 if badge_on claude && [[ -n "$claude_accounts_env" ]]; then
+  # The rows are made new below, so what plugins/claude_accounts.py last showed
+  # in them is gone: forget it, or the first refresh would think nothing changed.
+  rm -f "${XDG_CACHE_HOME:-$HOME/.cache}/sketchybar/claude-accounts-rows"
   sketchybar --add event claude_accounts
   for n in 1 2 3; do
     sketchybar --add item "claude.acct$n" popup.claude \

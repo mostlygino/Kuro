@@ -200,14 +200,44 @@ show_key() {
     *) show "${key%% *}" "${key#* }" ;;
   esac
 }
+# While the burst waits for the live account's own reading (grey, or the dim
+# burst), a soft glint runs round it every 1.6 s: the renderer's own "the number
+# moved" sweep, played between two keys that differ only by one step of alpha,
+# so nothing about the drawing changes. Only while waiting, never at rest: it
+# stops the moment the fresh reading lands, and an answer within 0.4 s never
+# starts it.
+shimmer_partner() {
+  local colour="${1#* }"
+  case "$colour" in
+    0xff8e8e93) print -r -- "${1%% *} 0xfe8e8e93" ;;
+    0x738e8e93) print -r -- "${1%% *} 0x728e8e93" ;;
+  esac
+}
 if [[ -n "$CLAUDE_ACCOUNTS_CLI" ]]; then
   accounts=(/usr/bin/python3 -I "${0:A:h}/claude_accounts.py")
   key=$("${accounts[@]}" usage cached 2>"$error_sink")
   if [[ "$key" != NOCLONK ]]; then
     mkdir -p "$CACHE_DIR" && print -r -- "$EPOCHSECONDS" > "$CACHE_DIR/.tick"
     [[ -n "$key" ]] && show_key "$key"
-    key=$("${accounts[@]}" usage fresh 2>"$error_sink")
-    [[ -n "$key" && "$key" != NOCLONK ]] && show_key "$key"
+    answer=$(mktemp "$CACHE_DIR/.fresh.XXXXXX")
+    "${accounts[@]}" usage fresh > "$answer" 2>"$error_sink" &
+    fresh=$!
+    account="${key%% *}" waiting="${key#* }" partner=$(shimmer_partner "$waiting")
+    # Reduce Motion: the burst waits still. The grey already says it is waiting.
+    [[ "$(defaults read com.apple.universalaccess reduceMotion 2>/dev/null)" == 1 ]] && partner=""
+    sleep 0.4
+    while [[ -n "$partner" ]] && kill -0 "$fresh" 2>/dev/null; do
+      show_key "$account $partner"; sleep 0.8
+      kill -0 "$fresh" 2>/dev/null || break
+      show_key "$account $waiting"; sleep 0.8
+    done
+    wait "$fresh"
+    key=$(<"$answer"); rm -f "$answer"
+    if [[ -n "$key" && "$key" != NOCLONK ]]; then
+      show_key "$key"
+    elif [[ -n "$partner" ]]; then
+      show_key "$account $waiting"   # nothing new: rest on the waiting look, not mid-glint
+    fi
     exit 0
   fi
 fi

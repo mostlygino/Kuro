@@ -83,7 +83,9 @@ CACHE = pathlib.Path.home() / ".cache" / "sketchybar"
 LOCK = CACHE / "claude-accounts.lock"
 LAST_ACTIVE = CACHE / "claude-accounts-active"   # "<id> <since> <previous id>", nothing else
 USAGE_DIR = CACHE / "claude-usage" / "accounts"  # one reading per account id: percentages and resets
-ROWS_DIGEST = CACHE / "claude-accounts-rows"     # what the rows last said, so an idle watch sets nothing
+ROWS_DIGEST = CACHE / "claude-accounts-rows"     # what each card row last showed (sketchybarrc clears it)
+MOTION = pathlib.Path(__file__).resolve().parent.parent / "assets" / "motionwatch"
+FADE_OUT, FADE_IN, RECOLOUR = 110, 200, 300   # ms: a row crossfades out, swaps, fades in
 WATCH_EVERY = 10          # seconds; the acct1 row's update_freq in sketchybarrc
 STALE_AFTER = 1200        # as claude_usage.sh: older than this and nothing fresh is an error
 CLAUDE_ORANGE = "0xffd97757"
@@ -172,10 +174,10 @@ def switch_notice(previous_id, status, now=None):
         return ""
     labels = dict(zip(ids, short_labels([str(a.get("label") or "") for a in accounts])))
     old = next(a for a in accounts if a["id"] == previous_id)
-    line = f"Claude now runs on {labels[current]}"
+    line = f"Claude switched to {labels[current]}"
     if old.get("status") == "limitReached":
         when = back_at(old.get("quotaExhaustedUntil"), now)
-        line += f": {labels[previous_id]} reached its limit" + (f", back {when}" if when else "")
+        line += f": {labels[previous_id]} is out" + (f" until {when}" if when else "")
     return line
 
 
@@ -589,11 +591,79 @@ def live_id(cli):
     return active_id(status, accounts_of(status))
 
 
-def row_args(rows_):
-    args = []
-    for item, context, value, colour in rows_:
-        args += ["--set", item, f"icon={context}", f"label={value}", f"label.color={colour}"]
-    return args
+def usage_row_state(rows_):
+    return {item: {"drawing": True, "icon": context, "label": value, "color": colour}
+            for item, context, value, colour in rows_}
+
+
+def clear(colour):
+    """The same colour at no opacity, to fade text out or in without a jump."""
+    return "0x00" + colour[4:] if colour.startswith("0x") and len(colour) == 10 else colour
+
+
+def render_rows(new, previous):
+    """(--set arguments now, tween groups) taking the card's rows from what they
+    showed to `new`. Only what changed moves: new text crossfades (out, swap, in),
+    a colour alone eases across (the pink marker moving rows), a row that comes
+    in fades in. Nothing that did not change is touched, so an idle watch sends
+    nothing at all and the card never redraws in front of you."""
+    now_args, tweens = [], []
+    for item, row in new.items():
+        old = previous.get(item) or {}
+        if not row.get("drawing"):
+            if old.get("drawing", True):
+                now_args += ["--set", item, "drawing=off"]
+            continue
+        click = row.get("click")
+        if click is not None and click != old.get("click"):
+            now_args += ["--set", item, f"click_script={click}"]
+        colour = row["color"]
+        if not old.get("drawing"):
+            now_args += ["--set", item, "drawing=on", f"icon={row['icon']}", f"label={row['label']}",
+                         f"icon.color={clear(MUTED)}", f"label.color={clear(colour)}"]
+            tweens += [item, "icon.color", clear(MUTED), MUTED, "0", str(FADE_IN), "out",
+                       item, "label.color", clear(colour), colour, "0", str(FADE_IN), "out"]
+        else:
+            # Each half crossfades only if it changed: the context of a row that
+            # only went from "switch" to "active" stays still.
+            if row["icon"] != old.get("icon"):
+                tweens += [item, "icon.color", "-", clear(MUTED), "0", str(FADE_OUT), "out",
+                           item, "icon", "=", row["icon"], str(FADE_OUT), "0", "linear",
+                           item, "icon.color", clear(MUTED), MUTED, str(FADE_OUT), str(FADE_IN), "out"]
+            if row["label"] != old.get("label"):
+                tweens += [item, "label.color", "-", clear(old.get("color", colour)), "0", str(FADE_OUT), "out",
+                           item, "label", "=", row["label"], str(FADE_OUT), "0", "linear",
+                           item, "label.color", clear(colour), colour, str(FADE_OUT), str(FADE_IN), "out"]
+            elif colour != old.get("color"):
+                tweens += [item, "label.color", "-", colour, "0", str(RECOLOUR), "inout"]
+    return now_args, tweens
+
+
+def show_rows(new):
+    """Put `new` up from what the card showed last, in one beat."""
+    try:
+        previous = json.loads(ROWS_DIGEST.read_text(encoding="utf-8"))
+        previous = previous if isinstance(previous, dict) else {}
+    except (OSError, ValueError, RecursionError):
+        previous = {}
+    now_args, tweens = render_rows(new, previous)
+    if now_args:
+        sketchybar(now_args)
+    if tweens:
+        try:
+            done = subprocess.run([str(MOTION), "tween", *tweens], timeout=5, capture_output=True)
+            ok = done.returncode == 0
+        except (OSError, subprocess.SubprocessError):
+            ok = False
+        if not ok:   # no motionwatch: the end values, without the motion
+            final = []
+            for item, row in new.items():
+                if row.get("drawing"):
+                    final += ["--set", item, f"icon={row['icon']}", f"label={row['label']}",
+                              f"icon.color={MUTED}", f"label.color={row['color']}"]
+            sketchybar(final)
+    merged = {**previous, **new}
+    write_private(ROWS_DIGEST, json.dumps(merged))
 
 
 def refresh(cli, plugin):
@@ -604,15 +674,7 @@ def refresh(cli, plugin):
     if remember_active(status):
         sketchybar(["--trigger", "claude_usage_now"])
         return
-    args = account_args(cli, plugin, status)
-    digest = json.dumps(args)
-    try:
-        if ROWS_DIGEST.read_text(encoding="utf-8") == digest:
-            return
-    except OSError:
-        pass
-    sketchybar(args)
-    write_private(ROWS_DIGEST, digest)
+    show_rows(account_rows(cli, plugin, status))
 
 
 def usage_phase(cli, plugin, phase, now=None):
@@ -657,41 +719,37 @@ def account_usage(cli, plugin, phase, now):
         save_reading(live, usage, fetched)
         now = time.time()
     view = view_for(usage, fetched, since, now)
-    args = row_args(usage_rows(usage, now, stale=view != "fresh"))
+    rows_ = usage_row_state(usage_rows(usage, now, stale=view != "fresh"))
     if phase == "cached":
-        accounts = account_args(cli, plugin, status)
-        args = accounts + args
-        write_private(ROWS_DIGEST, json.dumps(accounts))
-    sketchybar(args)
+        rows_ = {**account_rows(cli, plugin, status), **rows_}
+    show_rows(rows_)   # the marker, Terminals and the numbers move in one beat
     return f"{live} {burst_key(usage, now, stale=view != 'fresh')}"
 
 
-def account_args(cli, plugin, status):
-    """The account rows and the Terminals row, as one list of --set arguments."""
+def account_rows(cli, plugin, status):
+    """The account rows and the Terminals row: {item: what it shows}."""
     found, _ = rows(status)
     try:
         terminals = sync_terminals(status)
     except Exception:   # the terminals row must never take the account rows down with it
         terminals = None
-    args = []
+    state = {}
     if terminals is None:
-        args += ["--set", "claude.terms", "drawing=off"]
+        state["claude.terms"] = {"drawing": False}
     else:
         label, colour, note = terminals
         context = "Terminals" + (f"  \u00b7  {note}" if note else "")
-        args += ["--set", "claude.terms", "drawing=on", f"icon={context}", f"label={label}",
-                 f"label.color={colour}"]
+        state["claude.terms"] = {"drawing": True, "icon": context, "label": label, "color": colour}
     for n in range(1, ROWS + 1):
         row = next((r for r in found if r[0] == f"claude.acct{n}"), None)
         if row is None:
-            args += ["--set", f"claude.acct{n}", "drawing=off"]
+            state[f"claude.acct{n}"] = {"drawing": False}
             continue
         item, context, value, colour, target = row
         click = (f"CLAUDE_ACCOUNTS_CLI='{cli}' /usr/bin/python3 -I '{plugin}' switch '{target}'"
                  if target else "")
-        args += ["--set", item, "drawing=on", f"icon={context}", f"label={value}",
-                 f"label.color={colour}", f"click_script={click}"]
-    return args
+        state[item] = {"drawing": True, "icon": context, "label": value, "color": colour, "click": click}
+    return state
 
 
 def activate(cli, account_id):
@@ -746,8 +804,8 @@ def self_test():
     expect(switch_notice("", before, now) == "", "no notice on the first look, or after a reload")
     expect(switch_notice("acc-1", before, now) == "", "no notice while nothing changed")
     expect(switch_notice("acc-1", failed_over, now)
-           == f"Claude now runs on .nl: .com reached its limit, back {hhmm}", "a failover says why")
-    expect(switch_notice("acc-2", before, now) == "Claude now runs on .com", "a hand switch says only where")
+           == f"Claude switched to .nl: .com is out until {hhmm}", "a failover says why")
+    expect(switch_notice("acc-2", before, now) == "Claude switched to .com", "a hand switch says only where")
     expect(switch_notice("acc-9", failed_over, now) == "", "an account that is gone is not a switch")
     found, live = rows(failed_over, now)
     expect(live == ".nl" and found[1][2:4] == ("active", PINK), "the account Clonk moved to is pink")
@@ -837,7 +895,7 @@ def self_test():
         {"id": "acc-a", "label": "me@w.example.com", "status": "limitReached", "quotaExhaustedUntil": (t0 + 3600) * 1000},
         {"id": "acc-b", "label": "me@w.example.nl", "status": "active"}]}
     expect(active_id(failover, accounts_of(failover)) == "acc-b"
-           and switch_notice("acc-a", failover, t0).startswith("Claude now runs on .nl: .com reached its limit"),
+           and switch_notice("acc-a", failover, t0).startswith("Claude switched to .nl: .com is out until "),
            "auto-switch: B is live and the notice says why")
     expect(view_for(b_usage, t0 - 900, t0, t0 + 1) == "stale", "and B's 15-minute-old reading shows grey until fresh")
 
@@ -863,6 +921,45 @@ def self_test():
     expect(quotas_reading(nan) == (None, 0), "NaN, infinity or an absurd time is no reading")
     expect(burst_key({"five_hour": "x", "seven_day": None}, t0) == f"100 {CLAUDE_ORANGE}"
            and usage_rows({"five_hour": "x"}, t0)[0][2] == "0% used", "a garbled kept reading does not crash")
+
+    # The card: only what changed moves, in one beat, and an idle tick sends nothing.
+    shown = {"claude.acct1": {"drawing": True, "icon": "Account .com", "label": "active", "color": PINK, "click": ""},
+             "claude.acct2": {"drawing": True, "icon": "Account .nl", "label": "switch", "color": TEXT, "click": "x"},
+             "claude.session": {"drawing": True, "icon": "Session", "label": "30% used", "color": CLAUDE_ORANGE}}
+    expect(render_rows(shown, shown) == ([], []), "nothing changed: nothing sent")
+    moved = {"claude.acct1": {**shown["claude.acct1"], "label": "switch", "color": TEXT, "click": "y"},
+             "claude.acct2": {**shown["claude.acct2"], "label": "active", "color": PINK, "click": ""},
+             "claude.session": {**shown["claude.session"], "label": "9% used"}}
+    now_args, tweens = render_rows(moved, shown)
+    groups = [tweens[i:i + 7] for i in range(0, len(tweens), 7)]
+    expect(len(tweens) % 7 == 0 and all(g[6] in ("out", "inout", "linear") for g in groups),
+           "every tween is a whole group, eased without overshoot")
+    expect(["claude.acct2", "label", "=", "active", str(FADE_OUT), "0", "linear"] in groups
+           and ["claude.acct2", "label.color", clear(PINK), PINK, str(FADE_OUT), str(FADE_IN), "out"] in groups,
+           "the pink marker fades out of one row and into the other")
+    expect(["claude.session", "label", "=", "9% used", str(FADE_OUT), "0", "linear"] in groups,
+           "the number crossfades to its new value")
+    expect(not any(g[0] == "claude.acct2" and g[1].startswith("icon") for g in groups),
+           "a row's unchanged context does not blink")
+    expect(now_args == ["--set", "claude.acct1", "click_script=y", "--set", "claude.acct2", "click_script="],
+           "only the clicks are set at once; everything seen moves")
+    recolour = render_rows({"claude.session": {**shown["claude.session"], "color": MUTED}}, shown)
+    expect(recolour == ([], ["claude.session", "label.color", "-", MUTED, "0", str(RECOLOUR), "inout"]),
+           "a colour alone eases across")
+    hidden = render_rows({"claude.acct2": {"drawing": False}}, shown)
+    expect(hidden == (["--set", "claude.acct2", "drawing=off"], []), "a row that goes away just goes")
+    fresh_in = render_rows({"claude.terms": {"drawing": True, "icon": "Terminals", "label": ".nl", "color": PINK}}, {})
+    expect(fresh_in[0][:3] == ["--set", "claude.terms", "drawing=on"] and fresh_in[1][-3:] == ["0", str(FADE_IN), "out"]
+           and fresh_in[0][-1] == f"label.color={clear(PINK)}", "a new row fades in from clear, not from black")
+
+    # Auto-switch is Clonk's: Kuro only sees it, says it once, and never switches itself.
+    import inspect
+    expect("activate(" not in inspect.getsource(refresh) and "activate(" not in inspect.getsource(account_usage),
+           "the watch and the usage path never ask Clonk to switch")
+    both_out = {"activeId": "acc-b", "accounts": [
+        {"id": "acc-a", "label": "me@w.example.com", "status": "limitReached", "quotaExhaustedUntil": back},
+        {"id": "acc-b", "label": "me@w.example.nl", "status": "limitReached", "quotaExhaustedUntil": back}]}
+    expect(switch_notice("acc-b", both_out, now) == "", "both out and nothing moved: no notice")
 
     # A reset that passed voids its window instead of keeping it spent.
     expect(burst_key(a_usage, t0 + 9001) == f"100 {CLAUDE_ORANGE}", "a passed session reset reads full")
