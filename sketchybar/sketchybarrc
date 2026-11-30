@@ -700,6 +700,54 @@ done
 # every poll and the popup is only opened once it has something to show, so a
 # row seeded with dashes would be a state nobody ever sees.
 
+# Claude accounts, only when local.sh names a switcher (CLAUDE_ACCOUNTS_CLI, see
+# plugins/claude_accounts.py): the live account in pink just left of the burst,
+# and a row per account in the card, a click on one switching to it. Filled by
+# the plugin every five minutes, on wake, and when the card opens (the
+# claude_accounts event, from on_open_claude.sh). The CLI's path rides along in
+# the script because a plugin does not inherit this shell's environment.
+claude_accounts=""
+if badge_on claude && [[ "$CLAUDE_ACCOUNTS_CLI" =~ '^/[A-Za-z0-9._/-]+$' && -x "$CLAUDE_ACCOUNTS_CLI" ]]; then
+  claude_accounts="CLAUDE_ACCOUNTS_CLI='$CLAUDE_ACCOUNTS_CLI' /usr/bin/python3 -I '$PLUGIN_DIR/claude_accounts.py' refresh"
+  sketchybar --add event claude_accounts
+  sketchybar --add item claude_acct right \
+    --set claude_acct \
+      drawing=off \
+      display=1 \
+      update_freq=300 \
+      icon.drawing=off \
+      label.font="$BAR_FONT:$BAR_FONT_WEIGHT:11.0" \
+      label.color=0xffff6ac1 \
+      label.padding_left=0 \
+      label.padding_right=0 \
+      padding_left=0 \
+      padding_right=5 \
+      background.drawing=off \
+      script="$claude_accounts" \
+      click_script="$PLUGIN_DIR/card_click.sh claude" \
+    --subscribe claude_acct system_woke claude_accounts
+  for n in 1 2 3; do
+    sketchybar --add item "claude.acct$n" popup.claude \
+      --set "claude.acct$n" \
+        drawing=off \
+        y_offset=0 \
+        icon.drawing=on \
+        icon.width="$CARD_CONTEXT_WIDTH" \
+        icon.align=left \
+        icon.font="$BAR_FONT:$BAR_FONT_WEIGHT:$CARD_FONT_SIZE" \
+        icon.color="$MUTED_COLOR" \
+        icon.padding_left="$CARD_TEXT_PAD" \
+        icon.padding_right=0 \
+        label.font="$BAR_FONT:$BAR_FONT_WEIGHT:$CARD_FONT_SIZE" \
+        label.color="$TEXT_COLOR" \
+        label.width="$CARD_VALUE_WIDTH" \
+        label.align=right \
+        label.padding_left=0 \
+        label.padding_right="$CARD_TEXT_PAD" \
+        background.drawing=off
+  done
+fi
+
 # Vitals, between the keep-awake capsule and the Claude burst: how hard the Mac
 # is working, as a pixel ghost after NeoHtop's (assets/vitalsmark) whose colour
 # is a heat score, the worse of CPU and memory, teal idle to red maxed out.
@@ -1142,6 +1190,7 @@ for b in "${BADGE_ORDER[@]}"; do
 done
 badges_on=()
 for b in "${BADGE_ORDER[@]}"; do badge_on "$b" && badges_on+=("$b"); done
+[[ -n "$claude_accounts" ]] && badges_on+=(claude_acct)
 
 sketchybar --add bracket left_pill left_pad '/workspace\..*/' '/front_app\..*/' \
   --set left_pill "${pill[@]}"

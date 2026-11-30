@@ -13,6 +13,11 @@
 # music note: Tidal, Spotify, Apple Music, YouTube Music, SoundCloud and more.
 # export MUSIC_URL="https://tidal.com/"
 
+# Switch between your Claude accounts from the Claude card, through Clonk, which
+# holds the logins in the keychain and switches them itself (it asks you first).
+# The live account shows in pink beside the burst. Off when unset.
+# export CLAUDE_ACCOUNTS_CLI="$HOME/.clonk/bin/clonk"
+
 # What clicking the app name beside the workspaces does. Nothing by default;
 # plugins/hyper_m.sh presses control-option-command-shift-M, for a launcher.
 # export FRONT_APP_CLICK="$HOME/.config/sketchybar/plugins/hyper_m.sh"

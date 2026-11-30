@@ -10,6 +10,10 @@
 # times must not be what trips it. The card fills in place, row by row, without
 # resizing: its rows are fixed width (see sketchybarrc).
 
+# The account rows, when there are any (plugins/claude_accounts.py): a local
+# call, so no rate limit to mind.
+sketchybar --trigger claude_accounts 2>/dev/null
+
 zmodload zsh/datetime
 LAST="$HOME/.cache/sketchybar/claude-usage/last"
 [[ -f "$LAST" ]] && (( EPOCHSECONDS - $(stat -f %m "$LAST") < 30 )) && exit 0

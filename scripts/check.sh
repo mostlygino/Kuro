@@ -29,6 +29,7 @@ for f in docs/*.py docs/brand/*.py sketchybar/plugins/*.py; do
   python3 -m py_compile "$f" 2>/dev/null || fail "$f"
 done
 python3 sketchybar/plugins/since.py --self-test >/dev/null || fail "since.py --self-test"
+python3 -I sketchybar/plugins/claude_accounts.py --self-test || fail "claude_accounts.py --self-test"
 
 step "Swift helpers compile"
 for f in $ASSETS/*.swift; do
