@@ -10,8 +10,8 @@ struct Badge: Identifiable, Hashable {
     let summary: String
     /// Said before switching it on, when it reads something of yours.
     let privacy: String?
-    /// An app it needs, by bundle path, and that app's name.
-    let needs: (path: String, name: String)?
+    /// An app it needs, by bundle path (any one of them will do), and that app's name.
+    let needs: (paths: [String], name: String)?
     /// The states the preview cycles through: renderer, arguments, caption.
     let states: [(renderer: String, arguments: [String], caption: String)]
 
@@ -20,7 +20,7 @@ struct Badge: Identifiable, Hashable {
 
     var isAvailable: Bool {
         guard let needs else { return true }
-        return FileManager.default.fileExists(atPath: needs.path)
+        return needs.paths.contains { FileManager.default.fileExists(atPath: $0) }
     }
 
     static let green = "0xff32d74b", amber = "0xffff9f0a", red = "0xffff453a", grey = "0xff8e8e93"
@@ -28,7 +28,7 @@ struct Badge: Identifiable, Hashable {
 
     static let orbstack = Badge(
         id: .orbstack, name: "OrbStack", summary: "An orb that lights up while containers or machines run.",
-        privacy: nil, needs: ("/Applications/OrbStack.app", "OrbStack"),
+        privacy: nil, needs: (["/Applications/OrbStack.app"], "OrbStack"),
         states: [("orbmark", ["--color", purple], "running"), ("orbmark", ["--color", grey], "idle")])
     static let caffeinate = Badge(
         id: .caffeinate, name: "Keep awake", summary: "A capsule: click to keep the Mac and its screen awake.",
@@ -36,7 +36,8 @@ struct Badge: Identifiable, Hashable {
         states: [("capsulemark", ["--state", "on"], "on"), ("capsulemark", ["--state", "off"], "off")])
     static let vitals = Badge(
         id: .vitals, name: "Vitals", summary: "A pixel ghost whose colour is how hard the Mac is working.",
-        privacy: nil, needs: ("/Applications/Vitals.app", "Vitals"),
+        // Mole since 2026-11-14 (plugins/vitals.sh); Vitals still counts.
+        privacy: nil, needs: (["/Applications/Mole.app", "/Applications/Vitals.app"], "Mole"),
         states: [("vitalsmark", ["--level", "1", "--tone", "calm"], "light"),
                  ("vitalsmark", ["--level", "3", "--tone", "calm"], "heavy"),
                  ("vitalsmark", ["--level", "0", "--tone", "dead"], "not running")])

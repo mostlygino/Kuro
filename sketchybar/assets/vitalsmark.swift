@@ -25,9 +25,9 @@
 // Still at rest. On a change the colour eases round the colour wheel. It hops only when it comes back to life:
 // a reading changes every few polls now, and a hop each time was a twitch.
 //
-// Dead, grey with crosses for eyes, while the Vitals app is not running
+// Dead, grey with crosses for eyes, while the monitor app (Mole) is not running
 // (`--tone dead`): it shivers and drains as it dies, and hops back to life in
-// its colour when Vitals starts again.
+// its colour when it starts again.
 //
 // It was a heartbeat, then a tile with Vitals' pulse, until 2026-10-06.
 //
@@ -63,7 +63,7 @@ let ghost = [
     "+ + +   + + +  ",
     ".     .     .  ",
 ]
-// Dead, while the Vitals app is not running: the same ghost with crosses for eyes.
+// Dead, while the monitor app is not running: the same ghost with crosses for eyes.
 let deadGhost = [
     "     #####     ",
     "   #########   ",

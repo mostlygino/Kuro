@@ -769,7 +769,7 @@ fi
 # is working, as a pixel ghost after NeoHtop's (assets/vitalsmark) whose colour
 # is a heat score, the worse of CPU and memory, teal idle to red maxed out.
 # Still at rest; on a change the colour eases round the wheel. Click for the card with
-# the numbers, right-click for Vitals itself (com.forestudio.Vitals). See
+# the numbers, right-click for the monitor app itself (Mole, or Vitals). See
 # plugins/vitals.sh.
 sketchybar --add item vitals right \
   --set vitals \

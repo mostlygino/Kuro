@@ -2,13 +2,13 @@
 
 # The vitals badge: how hard the Mac is working, as a pixel ghost after
 # NeoHtop's (assets/vitalsmark) whose colour is a heat score of the processor and
-# memory together, and a card with the numbers and a way into Vitals.
+# memory together, and a card with the numbers and a way into the monitor app,
+# Mole (or Vitals, where only that is installed).
 #
-# The numbers are read here, not from Vitals. Vitals (com.forestudio.Vitals)
-# offers its readings only as Shortcuts actions, which need a shortcut built by
-# hand and take about a second a call inside the app; the same CPU and memory
-# figures are one system call away (assets/vitalsinfo). Vitals is where the card
-# and a right-click take you for everything else: temperatures, GPU, disks.
+# The numbers are read here, not from either app: the CPU and memory figures are
+# one system call away (assets/vitalsinfo), where Vitals offered its readings
+# only as Shortcuts actions, about a second a call. The monitor app is where the
+# card and a right-click take you for everything else: temperatures, GPU, disks.
 #
 # The colour is one heat score for the whole machine: the worse of the processor
 # and the memory, so 5% CPU with memory full is red. CPU counts as it is; memory
@@ -40,11 +40,14 @@ RAM_HEAT_FROM=60
 # How much each new poll moves the CPU average.
 SMOOTHING=0.6
 # The monitor app the badge stands for: what the card opens, and whose absence
-# kills the ghost. Mole (tw93) since 2026-11-14; Vitals before.
+# kills the ghost. Mole (tw93) since 2026-11-14; Vitals when only that is here.
+if [[ -z "$MONITOR_APP" && ! -d /Applications/Mole.app && -d /Applications/Vitals.app ]]; then
+  MONITOR_APP=Vitals MONITOR_ID=com.forestudio.Vitals
+fi
 export MONITOR_APP="${MONITOR_APP:-Mole}"
 MONITOR_ID="${MONITOR_ID:-com.tw93.MoleApp}"
 
-# `vitals.sh open`: the card's way into Vitals. Opening it while it runs brings
+# `vitals.sh open`: the card's way into the monitor app. Opening it while it runs brings
 # up its Overview window; opening it cold only starts it, menu bar side, so it is
 # asked a second time once it is up.
 if [[ "$1" == open ]]; then
@@ -90,7 +93,7 @@ fi
 read -r busy total used memtotal <<< "$("$PROBE" 2>/dev/null)"
 [[ -n "$total" ]] || exit 0
 pressure=$(/usr/sbin/sysctl -n kern.memorystatus_vm_pressure_level 2>/dev/null)
-# Whether the Vitals app itself is running. Not, and the ghost is dead.
+# Whether the monitor app itself is running. Not, and the ghost is dead.
 running=no
 /usr/bin/pgrep -xq "$MONITOR_APP" && running=yes
 # The busiest process with its full path, so a helper can be named after the
@@ -137,7 +140,7 @@ cool = float(ram_heat_from)
 score = max(avg, max(0.0, (ram - cool) / (100 - cool) * 100))
 heat = min(100, settle(score / cpu_step, float(step) / cpu_step if step else "", cpu_deadband / cpu_step) * int(cpu_step))
 
-# The Vitals app not running is the ghost's death, whatever the readings: the
+# The monitor app not running is the ghost's death, whatever the readings: the
 # badge stands for Vitals, and a live ghost would say it is there.
 if running != "yes":
     tone = "dead"

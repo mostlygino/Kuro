@@ -209,11 +209,11 @@ export MUSIC_URL=""
 export CLOCK_ACCENT=0xff64d2ff
 
 # Which badges the bar has. Strangers get the ones that need nothing of theirs;
-# the ones that read another app (Vitals, OrbStack) only when that app is here,
+# the ones that read another app (Mole or Vitals, OrbStack) only when it is here,
 # and the Claude usage badge, which reads Claude Code's login, only when asked.
 # Left to right on the bar, whatever order they are named in.
 KURO_BADGES="caffeinate tailscale wifi battery"
-[[ -d /Applications/Vitals.app ]] && KURO_BADGES="vitals $KURO_BADGES"
+[[ -d /Applications/Mole.app || -d /Applications/Vitals.app ]] && KURO_BADGES="vitals $KURO_BADGES"
 [[ -d /Applications/OrbStack.app ]] && KURO_BADGES="orbstack $KURO_BADGES"
 export KURO_BADGES
 export MENUBAR_REVEAL_WIDTH=0

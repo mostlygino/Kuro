@@ -482,7 +482,7 @@ your browser for recognising what a tab is playing.
 The badges light up for what you have. Keep-awake, Wi-Fi, the battery and
 [Tailscale](https://tailscale.com) are there from the start (each hides itself
 when it does not apply); [OrbStack](https://orbstack.dev) and
-Vitals when those apps are installed. The
+Mole (or Vitals) when those apps are installed. The
 [Claude Code](https://claude.com/claude-code) usage badge reads Claude Code's
 login from your keychain, so it is off until you switch it on. A badge that is
 off is never built at all: no item, no script, nothing polled.

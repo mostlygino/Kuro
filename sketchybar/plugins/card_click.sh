@@ -7,7 +7,7 @@
 # A left click opens that badge's card, or closes it when it is already open.
 # A right click, or alt-click, flips the thing the badge is about: keep-awake,
 # the VPN, Wi-Fi, or play/pause. Vitals has nothing to flip, so its right
-# click opens the Vitals app, the one badge that is a window onto an app.
+# click opens the monitor app (Mole), the one badge that is a window onto an app.
 # Badges with nothing to flip (Claude, battery, OrbStack) just open their card
 # on a right click too. It opened apps and
 # settings pages until 2026-09-29; those are one click further, in the card.
