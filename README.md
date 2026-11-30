@@ -27,6 +27,7 @@
   <a href="#what-you-get">What you get</a> ·
   <a href="#the-bar">The bar</a> ·
   <a href="#every-state-drawn">Every state</a> ·
+  <a href="#agents">Agents</a> ·
   <a href="#now-playing">Now Playing</a> ·
   <a href="#workspaces">Workspaces</a> ·
   <a href="#motion">Motion</a> ·
@@ -83,9 +84,11 @@ piece of Wi-Fi that macOS now treats as location data.
   and one notice says "Claude switched to .com: .nl is out until 18:20". With
   `CLAUDE_AUTO_SWITCH=1`, running out in a terminal counts too: Kuro asks Clonk
   once to switch to the account with room, and you confirm it in Clonk.
-- **Clonk agents at a glance**: a robot and how many agents are busy, a pink dot
-  and how many wait for you; gone when neither. The card lists them, waiting
-  first, and a click opens that chat in Clonk.
+- **Clonk agents at a glance**: a pill of its own, third from the right: a cyan
+  pixel bot with how many agents are busy, a pink speech bubble with how many wait
+  for you. The card groups them by project, each in its own colour, says what
+  every agent is doing, and a click opens that chat; a right-click opens the one
+  that has waited longest.
 - **The vitals ghost**: one pixel ghost whose colour is how hard the Mac is
   working; click for the numbers, right-click for Mole.
 - **Window layouts per screen**: Columns, Rows or Side with ⌥⌘ 1, 2, 3; extra
@@ -121,12 +124,12 @@ piece of Wi-Fi that macOS now treats as location data.
 
 <table align="center">
   <tr>
-    <td align="center" width="16%"><h2>12,000</h2>lines of Swift</td>
-    <td align="center" width="16%"><h2>19</h2>native programs</td>
-    <td align="center" width="16%"><h2>24</h2>plugins</td>
+    <td align="center" width="16%"><h2>13,000</h2>lines of Swift</td>
+    <td align="center" width="16%"><h2>22</h2>native programs</td>
+    <td align="center" width="16%"><h2>38</h2>plugins</td>
     <td align="center" width="16%"><h2>60 fps</h2>every animation</td>
     <td align="center" width="16%"><h2>12</h2>services recognised</td>
-    <td align="center" width="16%"><h2>28</h2>golden images</td>
+    <td align="center" width="16%"><h2>40</h2>golden images</td>
   </tr>
 </table>
 
@@ -144,13 +147,15 @@ right-click opens its card.
 |---|---|
 | **Workspaces** | The workspaces on each screen, darker when empty, and the app in focus there with its own icon. An empty screen shows the void, a small black hole. [More below](#workspaces). |
 | **Now Playing** | Title, artist and a mark for what is playing: a spinning cover for music, live bars for a podcast, the service's own mark for a browser tab, and a music note when nothing is. Titles are measured to fit before they are shown. [More below](#now-playing). |
+| **Agents** | A pill of its own, only there while [Clonk](https://clonk.ai) agents are busy or wait for you: a cyan bot and the busy count, a pink speech bubble and how many wait on you. [More below](#agents). |
 | **Badges** | One pill, left to right: OrbStack, keep-awake, vitals, Claude usage, Tailscale, Wi-Fi and the battery. Each hides itself when it does not apply. |
 | **Clock** | The time, and nothing else. Click for Notification Center, as on the real clock; right-click for the date card. |
 
 | Badge | Click | Right-click |
 |---|---|---|
 | **Keep awake** | how long the Mac has been kept awake, since when, the screen saver; off, the last session | keep awake / let it sleep |
-| **Claude usage** | the five-hour session, which the burst is drawn from, and the week | opens the card |
+| **Agents** | waiting agents first (and for how long), then failed, then busy, grouped by project, each with what it is doing; a row opens its chat | opens the chat that has waited longest |
+| **Claude usage** | the session and the week of the live account, your accounts with the live one in pink, and which account new terminals use | opens the card |
 | **Tailscale** | on or off since when, tailnet, address, and the exit node with a row that turns it on or off | connect / disconnect |
 | **Wi-Fi** | network and how long you have been on it, an internet check, signal and noise, band, channel, rate, security, address, router | Wi-Fi on / off |
 | **Vitals** | how busy the processor is, memory used and its pressure, the busiest app, and a row into [Mole](https://github.com/tw93/Mole) for temperatures, GPU and disks | opens Mole |
@@ -163,7 +168,7 @@ right-click opens its card.
   <tr>
     <td width="25%" valign="top" align="center"><img src="docs/card-clock.png" alt="Clock card: today, the week, the day of the year, the month with week numbers, and a calendar button" width="100%"><br><sub>Clock: the day, the week, the month</sub></td>
     <td width="25%" valign="top" align="center"><img src="docs/card-awake.png" alt="Keep-awake card" width="100%"><br><sub>Keep awake: the session, since when, the screen saver</sub></td>
-    <td width="25%" valign="top" align="center"><img src="docs/card-claude.png" alt="Claude usage card" width="100%"><br><sub>Claude: the session and the week</sub></td>
+    <td width="25%" valign="top" align="center"><img src="docs/card-claude.png" alt="Claude card: session and week of the live account, the two accounts with the live one in pink, and the account new terminals use" width="100%"><br><sub>Claude: usage, accounts, terminals</sub></td>
     <td width="25%" valign="top" align="center"><img src="docs/card-battery.png" alt="Battery card" width="100%"><br><sub>Battery: charge, source, draw, time left, health</sub></td>
   </tr>
 </table>
@@ -219,6 +224,29 @@ PNG the bar shows; `docs/make_states.py` rebuilds the sheet from them.
   starts.
 - **The void** is what an empty screen shows: a black hole, its accretion ring
   lensed up over the top of the horizon, that opens as the screen empties.
+
+## Agents
+
+<p align="center">
+  <img src="docs/bar-right.png" alt="The right end of the bar: the agents pill with a cyan bot and 2 busy, a pink speech bubble and 1 waiting, then the badges and the clock" width="70%">
+</p>
+
+The third pill from the right is for [Clonk](https://clonk.ai)'s agents, and it
+is only there while one is busy or waiting for you. The cyan bot counts the busy
+ones; the pink speech bubble, the only solid pink on that end of the bar, counts
+the ones asking you something, and its number lifts to pink once each time
+another starts waiting.
+
+<p align="center">
+  <img src="docs/card-agents.png" alt="The agents card: projects in their own colours, each agent with its title, its status (waits 7 min in pink, busy in white) and a dimmer line with what it is doing" width="60%">
+</p>
+
+The card is in order of what needs you: projects with someone waiting first,
+each project in its own colour, then failures from the last hour, then busy
+ones. Every agent says what it is doing, the first line of its latest message,
+read only while the card is open. A row opens that chat in Clonk; a right-click
+on the pill opens the agent that has waited longest. One local `clonk chats`
+call every ten seconds, and nothing is redrawn unless something changed.
 
 ## Now Playing
 
@@ -341,7 +369,7 @@ did not work. Every one of these was measured before it was fixed.
 | The Claude badge went red after eight idle hours: the sign-in token had expired, and `claude auth status`, the obvious way to make Claude Code renew it, never does | On an expired token the badge asks Claude Code for one word from Haiku in safe mode, so Claude Code renews its own credential; nothing here ever writes to the keychain | Renewed in about **3 s** with the smallest request there is, at most every 10 minutes |
 | The usage endpoint rate-limits hard (HTTP 429) and one bad poll blanked the badge | Keep the last reading, restore it from disk after a reload, show the error mark only when it is genuinely stale | A badge that is never missing and never lies |
 | The pill had to glide between a title and the silence's music note, 332pt down to 44, and SketchyBar cannot animate an item's width; worse, `width=dynamic` lands a frame after the rest of a change, and that frame measured **437pt** for a pill settling at 332 | Walk an explicit width at 60 fps with the title emptied (a set title holds its rect even at zero alpha), aimed at a width model fitted to the bar: glyph-path bounds rounded up, plus constants measured on seven real layouts. The title keeps an explicit width from then on, so there is no late frame to show | Stop and start in one glide, the capsule never jumping, sampled frame by frame |
-| Marks rendered at 1x smeared on a Retina panel | Every renderer draws at two pixels per displayed point; stills are **SHA-256 golden images**, checked in under a second | 28 states that cannot silently change |
+| Marks rendered at 1x smeared on a Retina panel | Every renderer draws at two pixels per displayed point; stills are **SHA-256 golden images**, checked in under a second | 40 states that cannot silently change |
 | Fixed-width items do not reserve their padding, so spacing drifted | Measured SketchyBar's real geometry and derived every padding from a single `ITEM_GAP`, re-measured on the bar whenever a mark changes shape | One 16 pt gap everywhere, from one number |
 | The real macOS menu bar slid down over the bar on every brush of the top edge, greying the bar out under it and shutting any open card, and no setting keeps it hidden: "automatically hide" only hides it until the pointer touches the top | Measured the reveal: a strip about **6pt** deep, and the pointer in it for **60 to 120ms**. Pushing the pointer back out lost to a hand still pushing up, so `topguard` taps mouse events where they enter the system and never lets one land in that strip; a screen with another above it keeps its edge open. While it is hidden, macOS keeps an invisible catcher window over the top 39pt, so a click on a badge brought the menu bar down anyway; `topguard` moves those clicks to 40pt, still inside the same pill | The menu bar never comes down, not even when you click the bar; the pointer stops at the top like at a side |
 | Closing Notification Center from the clock flashed it shut and open again, because the click that closes it also ran the shortcut that opens it | `ncstate` reads the window list and the click only presses the shortcut when the panel is not on screen | One click opens, one click closes |
@@ -403,7 +431,8 @@ flowchart LR
 | `monthmark` | 186 | Draws the clock card's month: ISO week numbers, today on a disc, this week on a band |
 | `wifiinfo` | 125 | Reads the Wi-Fi link through CoreWLAN, from a Location-authorised bundle |
 | `topguard` | 157 | Keeps the macOS menu bar from coming down: an event tap holds the pointer below each screen's top strip, with an optional opening at the top centre (`MENUBAR_REVEAL_WIDTH`), and moves a click on the bar below the menu bar's invisible catcher |
-| `Kuro.app` | 2357 | The setup and manager app (`app/`, SwiftUI): onboarding, badges with live previews, window gaps, your keys, health, updates |
+| `agentsmark` | 115 | Draws the agents pill's two marks in the badges' pixel style: the cyan bot and the pink speech bubble with its "!" |
+| `Kuro.app` | 2358 | The setup and manager app (`app/`, SwiftUI): onboarding, badges with live previews, window gaps, your keys, health, updates |
 | `tiler` | 321 | Window layouts on AeroSpace, per screen: Columns, Rows, Side, the overflow stacked (⌥⌘ 1, 2, 3, 0) |
 | `zorder` | 71 | Checks no pill's window is stacked over its badges, for the bar's self-heal |
 | `vitalsinfo` | 41 | Reads CPU ticks and memory the way Activity Monitor counts them |
@@ -488,7 +517,8 @@ your browser for recognising what a tab is playing.
 The badges light up for what you have. Keep-awake, Wi-Fi, the battery and
 [Tailscale](https://tailscale.com) are there from the start (each hides itself
 when it does not apply); [OrbStack](https://orbstack.dev) and
-Mole (or Vitals) when those apps are installed. The
+Mole (or Vitals) when those apps are installed, and the agents pill when
+[Clonk](https://clonk.ai) is. The
 [Claude Code](https://claude.com/claude-code) usage badge reads Claude Code's
 login from your keychain, so it is off until you switch it on. A badge that is
 off is never built at all: no item, no script, nothing polled.
