@@ -28,6 +28,7 @@ changes nothing sends nothing. The bar never starts Clonk: its CLI opens the
 app when it is not running, so it is only called while Clonk runs.
 """
 
+import hashlib
 import json
 import os
 import pathlib
@@ -125,6 +126,35 @@ def doing_line(text):
     return ""
 
 
+# One colour per project, from the bar's own palette, never pink or red: those
+# already mean "waits for you" and "failed". Picked from the name, so a project
+# keeps its colour from one look to the next.
+PROJECT_COLOURS = ("0xffff9f0a", "0xff64d2ff", "0xffbf5af2", "0xff32d74b",
+                   "0xffffd60a", "0xff66d4cf", "0xff7d7aff", "0xffff8a65")
+
+
+def project_colour(project):
+    """A project's own colour, before it has to give way to another."""
+    digest = hashlib.md5(project.lower().encode("utf-8")).digest()
+    return PROJECT_COLOURS[digest[0] % len(PROJECT_COLOURS)]
+
+
+def project_colours(projects):
+    """{project: colour} with no two projects in one card the same: each takes
+    its own colour, or the next free one, in name order so the same projects
+    always come out the same."""
+    taken, out = set(), {}
+    for project in sorted(projects, key=str.lower):
+        i = PROJECT_COLOURS.index(project_colour(project))
+        for step in range(len(PROJECT_COLOURS)):
+            colour = PROJECT_COLOURS[(i + step) % len(PROJECT_COLOURS)]
+            if colour not in taken or step == len(PROJECT_COLOURS) - 1:
+                break
+        taken.add(colour)
+        out[project] = colour
+    return out
+
+
 def project_of(path):
     name = pathlib.PurePosixPath(str(path or "")).name
     return plain(name) or "no project"
@@ -143,11 +173,12 @@ def card(busy, waiting, failed, doing=None):
     for entry in agents:
         projects.setdefault(entry[0][4], []).append(entry)
     order = sorted(projects, key=lambda p: (min(e[3] for e in projects[p]), p.lower()))
+    colours = project_colours(projects)
     lines = []
     for project in order:
         members = projects[project]
         lines.append(("head", {"icon": f"{project.upper()}  ·  {len(members)}", "label": "",
-                               "color": MUTED, "icon_color": MUTED, "click": ""}))
+                               "color": MUTED, "icon_color": colours[project], "click": ""}))
         for (cid, god, name, _, _), value, colour, _ in members:
             click = f"/usr/bin/python3 -I '{PLUGIN}' open '{cid}'"
             lines.append(("agent", {"icon": fit(f"{god} · {name}" if god else name, AGENT_CHARS),
@@ -464,6 +495,14 @@ def self_test():
     rows = card(busy, waiting, failed, doing)
     seq = [(r.get("kind"), r.get("icon"), r.get("label")) for r in rows.values() if r.get("drawing")]
     expect(seq[0] == ("head", "OPS  \u00b7  2", ""), "the project with a waiting agent comes first, with a count")
+    heads = [r for r in rows.values() if r.get("kind") == "head"]
+    expect(all(h["icon_color"] in PROJECT_COLOURS for h in heads)
+           and heads[0]["icon_color"] == project_colour("ops") and PINK not in PROJECT_COLOURS
+           and RED not in PROJECT_COLOURS, "each project header in its own colour, never pink or red")
+    names = ("kuro", "homelab", "macos", "personal", "website", "dotfiles")
+    expect(len(set(project_colours(names).values())) == len(names), "no two projects in one card share a colour")
+    expect(project_colours(names) == project_colours(reversed(names))
+           and project_colour("Homelab") == project_colour("homelab"), "the same projects always get the same colours")
     expect(seq[1] == ("agent", "Iris \u00b7 Asks earlier", "waits 1 h 6 min")
            and seq[2] == ("doing", "Asks which branch to deploy", ""), "the longest wait first, with what it is doing")
     expect([s[2] for s in seq if s[0] == "agent"] == ["waits 1 h 6 min", "waits 4 min", "failed", "busy"],
