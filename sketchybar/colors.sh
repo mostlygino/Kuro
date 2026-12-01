@@ -192,6 +192,20 @@ export CARD_FONT_SIZE=12.0
 export CARD_ROW_HEIGHT=26
 export CARD_TEXT_PAD=12
 
+# The card look from 2026-12-01: the card centred under its badge where the
+# screen has room, 30pt rows and a 14pt corner, the context column one weight
+# lighter than the answers so the answers read first, and a row that does
+# something drawn as a capsule button in a tint of its own colour (red text on
+# a 20% red) rather than as bare coloured text that looks like a value.
+# A fixed label width holds its own paddings, so a value ends CARD_TEXT_PAD
+# inside its 104pt; a button is CARD_VALUE_WIDTH less that pad with no padding,
+# its capsule's right edge where the values end.
+export CARD_CONTEXT_WEIGHT="Medium"
+export CARD_ROOMY_HEIGHT=30
+export CARD_RADIUS=14
+export CARD_BUTTON_WIDTH=92
+export CARD_BUTTON_HEIGHT=22
+
 # What the app label says on a display with no windows, and how quietly. The
 # muted grey at 60%, below even an unfocused app name.
 export EMPTY_LABEL="void"

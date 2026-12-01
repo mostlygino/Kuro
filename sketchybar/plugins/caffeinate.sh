@@ -121,7 +121,7 @@ card() {
     print -r -- "caffeinate.state${tab}$(session_name $elapsed)${tab}awake $(duration $elapsed)${tab}$ON_COLOR
 caffeinate.since${tab}Since${tab}$(clock "$started")
 caffeinate.screen${tab}Screen saver${tab}held off
-caffeinate.toggle${tab}Awake${tab}Let it sleep${tab}0xffff453a" > "$DETAIL_FILE"
+caffeinate.toggle${tab}Awake${tab}Let it sleep${tab}0xffff453a${tab}button" > "$DETAIL_FILE"
     sketchybar --set caffeinate.since drawing=on --set caffeinate.screen drawing=on
   else
     local began ended
@@ -131,11 +131,11 @@ caffeinate.toggle${tab}Awake${tab}Let it sleep${tab}0xffff453a" > "$DETAIL_FILE"
       # Mac up, and when it was put down.
       print -r -- "caffeinate.state${tab}Off${tab}sleeps as usual${tab}$OFF_COLOR
 caffeinate.since${tab}Last session${tab}$(duration $(( ended - began ))), till $(clock "$ended")${tab}$OFF_COLOR
-caffeinate.toggle${tab}Awake${tab}Keep awake${tab}$ON_COLOR" > "$DETAIL_FILE"
+caffeinate.toggle${tab}Awake${tab}Keep awake${tab}$ON_COLOR${tab}button" > "$DETAIL_FILE"
       sketchybar --set caffeinate.since drawing=on --set caffeinate.screen drawing=off
     else
       print -r -- "caffeinate.state${tab}Off${tab}sleeps as usual${tab}$OFF_COLOR
-caffeinate.toggle${tab}Awake${tab}Keep awake${tab}$ON_COLOR" > "$DETAIL_FILE"
+caffeinate.toggle${tab}Awake${tab}Keep awake${tab}$ON_COLOR${tab}button" > "$DETAIL_FILE"
       sketchybar --set caffeinate.since drawing=off --set caffeinate.screen drawing=off
     fi
   fi

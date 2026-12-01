@@ -221,11 +221,11 @@ if cable:
         ("wifi.rate", "Link speed", rate, None),
         ("wifi.address", "This Mac", address, None),
         ("wifi.router", f"Router  ·  {router or 'none'}", f"{router_ms} ms" if router_ms is not None else "no answer", None if router_ms is not None else weak),
-        ("wifi.toggle", "Wi-Fi", "Turn off" if powered else "Turn on", "0xffff453a" if powered else "0xff32d74b"),
+        ("wifi.toggle", "Wi-Fi", "Turn off" if powered else "Turn on", "0xffff453a" if powered else "0xff32d74b", "button"),
     ]
     pathlib.Path(detail).write_text(
-        "".join("\t".join([item, ctx, val] + ([col] if col else ["0xfff5f5f7"])) + "\n"
-                for item, ctx, val, col in rows), encoding="utf-8")
+        "".join("\t".join([item, ctx, val] + ([col] if col else ["0xfff5f5f7"]) + rest) + "\n"
+                for item, ctx, val, col, *rest in rows), encoding="utf-8")
     print(f"eth-{colour}-on", " ".join(r[0] for r in rows))
     raise SystemExit(0)
 
@@ -241,12 +241,12 @@ if not w.get("power"):
     key = f"0-{off_colour}-off"
     rows = [("wifi.network", "Wi-Fi", "Off", muted),
             ("wifi.since",) + since.row("wifi", "off", "Off since") + (muted,),
-            ("wifi.toggle", "Wi-Fi", "Turn on", "0xff32d74b")]
+            ("wifi.toggle", "Wi-Fi", "Turn on", "0xff32d74b", "button")]
 elif not w.get("associated"):
     key = f"0-{off_colour}-on"
     rows = [("wifi.network", "Wi-Fi", "Not connected", muted),
             ("wifi.since",) + since.row("wifi", "searching", "Searching since") + (muted,),
-            ("wifi.toggle", "Wi-Fi", "Turn off", "0xffff453a")]
+            ("wifi.toggle", "Wi-Fi", "Turn off", "0xffff453a", "button")]
 else:
     rssi, noise = int(w.get("rssi", -100)), int(w.get("noise", -100))
     dots = 4 if rssi >= -55 else 3 if rssi >= -65 else 2 if rssi >= -75 else 1 if rssi >= -85 else 0
@@ -277,13 +277,13 @@ else:
         ("wifi.security", "Security", w.get("security", ""), None),
         ("wifi.address", "This Mac", address, None),
         ("wifi.router", f"Router  ·  {router or 'none'}", f"{router_ms} ms" if router_ms is not None else "no answer", None if router_ms is not None else weak),
-        ("wifi.toggle", "Wi-Fi", "Turn off", "0xffff453a"),
+        ("wifi.toggle", "Wi-Fi", "Turn off", "0xffff453a", "button"),
     ]
     key = f"{dots}-{colour}-on"
 
 pathlib.Path(detail).write_text(
-    "".join("\t".join([item, ctx, val] + ([col] if col else ["0xfff5f5f7"])) + "\n"
-            for item, ctx, val, col in rows), encoding="utf-8")
+    "".join("\t".join([item, ctx, val] + ([col] if col else ["0xfff5f5f7"]) + rest) + "\n"
+            for item, ctx, val, col, *rest in rows), encoding="utf-8")
 print(key, " ".join(r[0] for r in rows))
 PY
 )

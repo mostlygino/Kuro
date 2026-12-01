@@ -84,6 +84,14 @@ import time
 PINK = "0xffff6ac1"      # Kuro's pink: the Wi-Fi badge's second colour
 TEXT = "0xfff5f5f7"
 MUTED = "0xff8e8e93"
+# A row you can switch to is a button (card_button in sketchybarrc): a 20% white
+# capsule behind "switch"; the live and spent rows draw none.
+BUTTON, NO_BUTTON = "0x33f5f5f7", "0x00000000"
+
+
+def align_for(button):
+    """Centred in its capsule; without one, on the right like the values above."""
+    return "right" if button == NO_BUTTON else "center"
 ROWS = 3                 # claude.acct1..3, made by sketchybarrc
 ACCOUNT_ID = re.compile(r"[A-Za-z0-9_-]{1,80}")
 # The CLI's path is baked into each row's click_script (a click script does not
@@ -632,9 +640,12 @@ def render_rows(new, previous):
             now_args += ["--set", item, f"click_script={click}"]
         colour = row["color"]
         dim = row.get("icon_color", MUTED)   # the context column, grey unless a row says otherwise
+        button = row.get("button")
         if not old.get("drawing"):
             now_args += ["--set", item, "drawing=on", f"icon={row['icon']}", f"label={row['label']}",
                          f"icon.color={clear(dim)}", f"label.color={clear(colour)}"]
+            if button:
+                now_args += [f"label.background.color={button}", f"label.align={align_for(button)}"]
             tweens += [item, "icon.color", clear(dim), dim, "0", str(FADE_IN), "out",
                        item, "label.color", clear(colour), colour, "0", str(FADE_IN), "out"]
         else:
@@ -647,6 +658,9 @@ def render_rows(new, previous):
             if row["label"] != old.get("label"):
                 tweens += [item, "label.color", "-", clear(old.get("color", colour)), "0", str(FADE_OUT), "out",
                            item, "label", "=", row["label"], str(FADE_OUT), "0", "linear",
+                           *([item, "label.background.color", "=", button, str(FADE_OUT), "0", "linear",
+                              item, "label.align", "=", align_for(button), str(FADE_OUT), "0", "linear"]
+                             if button and button != old.get("button") else []),
                            item, "label.color", clear(colour), colour, str(FADE_OUT), str(FADE_IN), "out"]
             elif colour != old.get("color"):
                 tweens += [item, "label.color", "-", colour, "0", str(RECOLOUR), "inout"]
@@ -675,6 +689,8 @@ def show_rows(new):
                 if row.get("drawing"):
                     final += ["--set", item, f"icon={row['icon']}", f"label={row['label']}",
                               f"icon.color={MUTED}", f"label.color={row['color']}"]
+                    if row.get("button"):
+                        final += [f"label.background.color={row['button']}", f"label.align={align_for(row['button'])}"]
             sketchybar(final)
     merged = {**previous, **new}
     write_private(ROWS_DIGEST, json.dumps(merged))
@@ -859,7 +875,8 @@ def account_rows(cli, plugin, status):
         item, context, value, colour, target = row
         click = (f"CLAUDE_ACCOUNTS_CLI='{cli}' /usr/bin/python3 -I '{plugin}' switch '{target}'"
                  if target else "")
-        state[item] = {"drawing": True, "icon": context, "label": value, "color": colour, "click": click}
+        state[item] = {"drawing": True, "icon": context, "label": value, "color": colour, "click": click,
+                       "button": BUTTON if click else NO_BUTTON}
     return state
 
 
@@ -1062,6 +1079,13 @@ def self_test():
     fresh_in = render_rows({"claude.terms": {"drawing": True, "icon": "Terminals", "label": ".nl", "color": PINK}}, {})
     expect(fresh_in[0][:3] == ["--set", "claude.terms", "drawing=on"] and fresh_in[1][-3:] == ["0", str(FADE_IN), "out"]
            and fresh_in[0][-1] == f"label.color={clear(PINK)}", "a new row fades in from clear, not from black")
+    standby = {"drawing": True, "icon": "Account .nl", "label": "switch", "color": TEXT, "click": "x", "button": BUTTON}
+    went_live = render_rows({"claude.acct1": {**standby, "label": "active", "color": PINK, "click": "",
+                                              "button": NO_BUTTON}}, {"claude.acct1": standby})[1]
+    expect("label.align" in went_live and "right" in went_live and NO_BUTTON in went_live,
+           "the switch capsule goes with its text, and the live row's value lines up right")
+    expect(f"label.background.color={BUTTON}" in render_rows({"claude.acct1": standby}, {})[0],
+           "a standby row comes in as a button")
 
     # Auto-switch is Clonk's: Kuro only sees it, says it once, and never switches itself.
     import inspect

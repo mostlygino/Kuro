@@ -169,10 +169,10 @@ rows = [
     ("vitals.memory", "Memory", f"{used / gb:.1f} of {memtotal / gb:.0f} GB · {ram:.0f}%", "0xfff5f5f7"),
     ("vitals.pressure", "Memory pressure", words.get(pressure, "Normal"), pressure_colour),
     ("vitals.busiest", "Busiest", f"{name} · {float(top_cpu):.0f}%", "0xfff5f5f7"),
-    ("vitals.open", "Clean, disks, status", f"Open {os.environ['MONITOR_APP']}", "0xff64d2ff") if running == "yes"
-    else ("vitals.open", f"{os.environ['MONITOR_APP']} is not running", "Start", "0xff32d74b"),
+    ("vitals.open", "Clean, disks, status", f"Open {os.environ['MONITOR_APP']}", "0xff64d2ff", "button") if running == "yes"
+    else ("vitals.open", f"{os.environ['MONITOR_APP']} is not running", "Start", "0xff32d74b", "button"),
 ]
-pathlib.Path(detail).write_text("".join(f"{i}\t{a}\t{b}\t{c}\n" for i, a, b, c in rows), encoding="utf-8")
+pathlib.Path(detail).write_text("".join("\t".join(row) + "\n" for row in rows), encoding="utf-8")
 # A dead ghost is one key whatever the load, so the load moving while Vitals
 # is down redraws nothing.
 print(f"{avg:.2f} {heat} {tone}")

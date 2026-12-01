@@ -315,7 +315,7 @@ for i, (kind, name, on, url, context, value) in enumerate(entries):
     rows.append((f"orbstack.row.{i}", context, value, COLOURS.get(value, idle)))
 if not entries:
     rows.append(("orbstack.empty", "Nothing running", "", idle))
-rows.append(("orbstack.quit", "Every machine and container", "Quit all", "0xffff453a"))
+rows.append(("orbstack.quit", "Every machine and container", "Quit all", "0xffff453a", "button"))
 
 pathlib.Path(detail).write_text(
     "".join("\t".join(r) + "\n" for r in rows), encoding="utf-8")

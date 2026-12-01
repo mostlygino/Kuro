@@ -236,24 +236,30 @@ pick = pick or (offered[0] if offered else None)
 exit_path.parent.mkdir(parents=True, exist_ok=True)
 exit_path.write_text(f"{v4(pick)} {pick.get('HostName')}\n" if pick else "\n", encoding="utf-8")
 
+# The action rows are buttons (popup_rows.sh), in a tint of their colour; NONE
+# is no capsule, for the exit row when there is no exit node to use.
+RED, GREEN, WHITE, NONE = "0xffff453a", "0xff32d74b", "0xfff5f5f7", "0x00000000"
+
 rows = [
-    ("tailscale.state", f"Tailnet  ·  {tailnet}", STATES.get(backend, "Offline")),
+    # The state in green while connected, behind a dot, the way the crown card says Active.
+    ("tailscale.state", f"Tailnet  ·  {tailnet}", "\u25cf  Connected", GREEN) if backend == "Running"
+    else ("tailscale.state", f"Tailnet  ·  {tailnet}", STATES.get(backend, "Offline"), WHITE),
     ("tailscale.address", "This device", address),
-    # Its own action row: the node in the context, what a click does as the value.
-    ("tailscale.exit", f"Exit node  ·  {exit_node}", "Turn off", "0xffff453a") if exit_node
-    else ("tailscale.exit", f"Exit node  ·  {pick.get('HostName')}", "Turn on", "0xff32d74b") if pick
-    else ("tailscale.exit", "Exit node", "none", "0xfff5f5f7"),
+    # Its own action row: the node in the context, what a click does as the button.
+    ("tailscale.exit", f"Exit node  ·  {exit_node}", "Turn off", RED, "button") if exit_node
+    else ("tailscale.exit", f"Exit node  ·  {pick.get('HostName')}", "Turn on", GREEN, "button") if pick
+    else ("tailscale.exit", "Exit node", "none", WHITE, NONE),
     ("tailscale.since",) + since.row("tailscale", "up" if backend == "Running" else "down",
                                      "Connected since" if backend == "Running" else "Off since"),
 ]
 
 # The action row: what a click on it will do, in the colour of what it does.
 if backend == "Running":
-    action = ("tailscale.toggle", "Tunnel", "Disconnect", "0xffff453a")
+    action = ("tailscale.toggle", "Tunnel", "Disconnect", RED, "button")
 elif backend in ("NeedsLogin", "NeedsMachineAuth"):
-    action = ("tailscale.toggle", "Tunnel", "Log in", "0xfff5f5f7")
+    action = ("tailscale.toggle", "Tunnel", "Log in", WHITE, "button")
 else:
-    action = ("tailscale.toggle", "Tunnel", "Connect", "0xff32d74b")
+    action = ("tailscale.toggle", "Tunnel", "Connect", GREEN, "button")
 
 detail = pathlib.Path(sys.argv[1])
 detail.parent.mkdir(parents=True, exist_ok=True)
@@ -272,9 +278,9 @@ PY
 # filling it here means the click only has to flip one flag.
 if [[ -n "${TUNNEL_AGENT:-}" ]]; then
   case "$(tunnel_state)" in
-    up)      tunnel_row="${TUNNEL_NAME:-Tunnel}  ·  connected"$'\t'"Disconnect"$'\t'"0xffff453a" ;;
-    pending) tunnel_row="${TUNNEL_NAME:-Tunnel}  ·  connecting"$'\t'"Disconnect"$'\t'"0xffff453a" ;;
-    *)       tunnel_row="${TUNNEL_NAME:-Tunnel}  ·  off"$'\t'"Connect"$'\t'"0xff32d74b" ;;
+    up)      tunnel_row="${TUNNEL_NAME:-Tunnel}  ·  connected"$'\t'"Disconnect"$'\t'"0xffff453a"$'\t'button ;;
+    pending) tunnel_row="${TUNNEL_NAME:-Tunnel}  ·  connecting"$'\t'"Disconnect"$'\t'"0xffff453a"$'\t'button ;;
+    *)       tunnel_row="${TUNNEL_NAME:-Tunnel}  ·  off"$'\t'"Connect"$'\t'"0xff32d74b"$'\t'button ;;
   esac
   print -r -- "tailscale.tunnel"$'\t'"$tunnel_row" >> "$DETAIL_FILE"
   sketchybar --set tailscale.tunnel drawing=on

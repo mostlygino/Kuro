@@ -12,6 +12,22 @@ export PATH="/opt/homebrew/bin:/opt/homebrew/sbin:/usr/bin:/bin:/usr/sbin:/sbin"
 PLUGIN_DIR="$CONFIG_DIR/plugins"
 source "$CONFIG_DIR/colors.sh"
 
+# A card row that does something, drawn as a capsule button in its value slot
+# (see CARD_BUTTON_* in colors.sh), transparent until the row's plugin colours
+# it: `button` in the fifth field of a detail row (popup_rows.sh) for a tint of
+# the text colour, or the colour itself; claude_accounts.py and pim.py set it.
+card_button() {
+  sketchybar --set "$1" \
+    label.width="$CARD_BUTTON_WIDTH" \
+    label.align=center \
+    label.padding_left=0 \
+    label.padding_right=0 \
+    label.background.drawing=on \
+    label.background.height="$CARD_BUTTON_HEIGHT" \
+    label.background.corner_radius=$(( CARD_BUTTON_HEIGHT / 2 )) \
+    label.background.color="${2:-0x00000000}"
+}
+
 # topmost=window puts the bar on window layer 3: above app windows, below
 # Notchling's notch overlay on layer 25. topmost=on also lands on layer 25 and
 # ties with Notchling, leaving the z-order between them undefined.
@@ -212,7 +228,7 @@ sketchybar --add item clock right \
     popup.blur_radius="${CARD_BLUR:-0}" \
     popup.background.border_width=1 \
     popup.background.border_color="$BORDER_COLOR" \
-    popup.background.corner_radius=12 \
+    popup.background.corner_radius="$CARD_RADIUS" \
     popup.background.shadow.drawing=on \
     popup.background.shadow.color="$SHADOW_COLOR" \
     popup.background.shadow.distance=4 \
@@ -229,7 +245,7 @@ for row in today week year month calendar; do
       icon.drawing=on \
       icon.width="$CARD_CONTEXT_WIDTH" \
       icon.align=left \
-      icon.font="$BAR_FONT:$BAR_FONT_WEIGHT:$CARD_FONT_SIZE" \
+      icon.font="$BAR_FONT:$CARD_CONTEXT_WEIGHT:$CARD_FONT_SIZE" \
       icon.color="$MUTED_COLOR" \
       icon.padding_left="$CARD_TEXT_PAD" \
       icon.padding_right=0 \
@@ -255,6 +271,9 @@ sketchybar --set clock.month \
     background.image.drawing=on \
     background.image.scale=0.5 \
   --set clock.calendar label.color="$CLOCK_ACCENT"
+card_button clock.calendar "0x33${CLOCK_ACCENT#0xff}"
+# The clock keeps 26pt rows for its month image: a smaller capsule there.
+sketchybar --set clock.calendar label.background.height=20 label.background.corner_radius=10
 
 # Spacing on this run of badges is carried by each one's `padding_right` alone,
 # and the numbers are measured rather than derived. An item with an explicit
@@ -366,13 +385,13 @@ sketchybar --add item battery right \
     script="$PLUGIN_DIR/battery.sh" \
     popup.align=right \
     popup.y_offset="$CARD_Y_OFFSET" \
-    popup.height="$CARD_ROW_HEIGHT" \
+    popup.height="$CARD_ROOMY_HEIGHT" \
     popup.background.drawing=on \
     popup.background.color="${CARD_COLOR:-$PILL_COLOR}" \
     popup.blur_radius="${CARD_BLUR:-0}" \
     popup.background.border_width=1 \
     popup.background.border_color="$BORDER_COLOR" \
-    popup.background.corner_radius=12 \
+    popup.background.corner_radius="$CARD_RADIUS" \
     popup.background.shadow.drawing=on \
     popup.background.shadow.color="$SHADOW_COLOR" \
     popup.background.shadow.distance=4 \
@@ -399,7 +418,7 @@ for row in charge power draw remaining health; do
       icon.drawing=on \
       icon.width="$CARD_CONTEXT_WIDTH" \
       icon.align=left \
-      icon.font="$BAR_FONT:$BAR_FONT_WEIGHT:$CARD_FONT_SIZE" \
+      icon.font="$BAR_FONT:$CARD_CONTEXT_WEIGHT:$CARD_FONT_SIZE" \
       icon.color="$MUTED_COLOR" \
       icon.padding_left="$CARD_TEXT_PAD" \
       icon.padding_right=0 \
@@ -439,13 +458,13 @@ sketchybar --add item wifi right \
     background.image.scale=0.5 \
     popup.align=right \
     popup.y_offset="$CARD_Y_OFFSET" \
-    popup.height="$CARD_ROW_HEIGHT" \
+    popup.height="$CARD_ROOMY_HEIGHT" \
     popup.background.drawing=on \
     popup.background.color="${CARD_COLOR:-$PILL_COLOR}" \
     popup.blur_radius="${CARD_BLUR:-0}" \
     popup.background.border_width=1 \
     popup.background.border_color="$BORDER_COLOR" \
-    popup.background.corner_radius=12 \
+    popup.background.corner_radius="$CARD_RADIUS" \
     popup.background.shadow.drawing=on \
     popup.background.shadow.color="$SHADOW_COLOR" \
     popup.background.shadow.distance=4 \
@@ -467,7 +486,7 @@ for row in network since internet signal radio rate security address router togg
       icon.drawing=on \
       icon.width="$CARD_CONTEXT_WIDTH" \
       icon.align=left \
-      icon.font="$BAR_FONT:$BAR_FONT_WEIGHT:$CARD_FONT_SIZE" \
+      icon.font="$BAR_FONT:$CARD_CONTEXT_WEIGHT:$CARD_FONT_SIZE" \
       icon.color="$MUTED_COLOR" \
       icon.padding_left="$CARD_TEXT_PAD" \
       icon.padding_right=0 \
@@ -480,6 +499,7 @@ for row in network since internet signal radio rate security address router togg
       background.drawing=off \
       click_script="$action"
 done
+card_button wifi.toggle
 
 # Right items lay out right-edge inward in add order, so adding tailscale
 # after the clock puts it left of the clock pill.
@@ -511,15 +531,15 @@ sketchybar --add item tailscale right \
     background.height=18 \
     background.image.drawing=on \
     background.image.scale=0.5 \
-    popup.align=right \
+    popup.align=center \
     popup.y_offset="$CARD_Y_OFFSET" \
-    popup.height="$CARD_ROW_HEIGHT" \
+    popup.height="$CARD_ROOMY_HEIGHT" \
     popup.background.drawing=on \
     popup.background.color="${CARD_COLOR:-$PILL_COLOR}" \
     popup.blur_radius="${CARD_BLUR:-0}" \
     popup.background.border_width=1 \
     popup.background.border_color="$BORDER_COLOR" \
-    popup.background.corner_radius=12 \
+    popup.background.corner_radius="$CARD_RADIUS" \
     popup.background.shadow.drawing=on \
     popup.background.shadow.color="$SHADOW_COLOR" \
     popup.background.shadow.distance=4 \
@@ -549,7 +569,7 @@ for row in state since address exit tunnel toggle; do
       icon.drawing=on \
       icon.width="$CARD_CONTEXT_WIDTH" \
       icon.align=left \
-      icon.font="$BAR_FONT:$BAR_FONT_WEIGHT:$CARD_FONT_SIZE" \
+      icon.font="$BAR_FONT:$CARD_CONTEXT_WEIGHT:$CARD_FONT_SIZE" \
       icon.color="$MUTED_COLOR" \
       icon.padding_left="$CARD_TEXT_PAD" \
       icon.padding_right=0 \
@@ -566,6 +586,8 @@ for row in state since address exit tunnel toggle; do
         tunnel) print -r -- "$PLUGIN_DIR/tailscale.sh tunnel" ;;
         *)      print -r -- "/usr/bin/open -a Tailscale" ;;
       esac)"
+  # The rows that do something are buttons; tailscale.sh colours them each poll.
+  case "$row" in exit|tunnel|toggle) card_button "tailscale.$row" ;; esac
 done
 
 # Claude Code usage, drawn as a burst that goes out ray by ray over the session.
@@ -626,15 +648,15 @@ sketchybar --add item claude right \
     background.image.drawing=on \
     background.image.scale=0.5 \
     background.corner_radius=11 \
-    popup.align=right \
+    popup.align=center \
     popup.y_offset="$CARD_Y_OFFSET" \
-    popup.height="$CARD_ROW_HEIGHT" \
+    popup.height="$CARD_ROOMY_HEIGHT" \
     popup.background.drawing=on \
     popup.background.color="${CARD_COLOR:-$PILL_COLOR}" \
     popup.blur_radius="${CARD_BLUR:-0}" \
     popup.background.border_width=1 \
     popup.background.border_color="$BORDER_COLOR" \
-    popup.background.corner_radius=12 \
+    popup.background.corner_radius="$CARD_RADIUS" \
     popup.background.shadow.drawing=on \
     popup.background.shadow.color="$SHADOW_COLOR" \
     popup.background.shadow.distance=4 \
@@ -691,7 +713,7 @@ for row in session week; do
       icon.drawing=on \
       icon.width="$CARD_CONTEXT_WIDTH" \
       icon.align=left \
-      icon.font="$BAR_FONT:$BAR_FONT_WEIGHT:$CARD_FONT_SIZE" \
+      icon.font="$BAR_FONT:$CARD_CONTEXT_WEIGHT:$CARD_FONT_SIZE" \
       icon.color="$MUTED_COLOR" \
       icon.padding_left="$CARD_TEXT_PAD" \
       icon.padding_right=0 \
@@ -731,7 +753,7 @@ if badge_on claude && [[ -n "$claude_accounts_env" ]]; then
         icon.drawing=on \
         icon.width="$CARD_CONTEXT_WIDTH" \
         icon.align=left \
-        icon.font="$BAR_FONT:$BAR_FONT_WEIGHT:$CARD_FONT_SIZE" \
+        icon.font="$BAR_FONT:$CARD_CONTEXT_WEIGHT:$CARD_FONT_SIZE" \
         icon.color="$MUTED_COLOR" \
         icon.padding_left="$CARD_TEXT_PAD" \
         icon.padding_right=0 \
@@ -752,7 +774,7 @@ if badge_on claude && [[ -n "$claude_accounts_env" ]]; then
       icon.drawing=on \
       icon.width="$CARD_CONTEXT_WIDTH" \
       icon.align=left \
-      icon.font="$BAR_FONT:$BAR_FONT_WEIGHT:$CARD_FONT_SIZE" \
+      icon.font="$BAR_FONT:$CARD_CONTEXT_WEIGHT:$CARD_FONT_SIZE" \
       icon.color="$MUTED_COLOR" \
       icon.padding_left="$CARD_TEXT_PAD" \
       icon.padding_right=0 \
@@ -801,15 +823,15 @@ sketchybar --add item vitals right \
     background.image.drawing=on \
     background.image.scale=0.5 \
     script="$PLUGIN_DIR/vitals.sh" \
-    popup.align=right \
+    popup.align=center \
     popup.y_offset="$CARD_Y_OFFSET" \
-    popup.height="$CARD_ROW_HEIGHT" \
+    popup.height="$CARD_ROOMY_HEIGHT" \
     popup.background.drawing=on \
     popup.background.color="${CARD_COLOR:-$PILL_COLOR}" \
     popup.blur_radius="${CARD_BLUR:-0}" \
     popup.background.border_width=1 \
     popup.background.border_color="$BORDER_COLOR" \
-    popup.background.corner_radius=12 \
+    popup.background.corner_radius="$CARD_RADIUS" \
     popup.background.shadow.drawing=on \
     popup.background.shadow.color="$SHADOW_COLOR" \
     popup.background.shadow.distance=4 \
@@ -824,7 +846,7 @@ for row in cpu memory pressure busiest open; do
       icon.drawing=on \
       icon.width="$CARD_CONTEXT_WIDTH" \
       icon.align=left \
-      icon.font="$BAR_FONT:$BAR_FONT_WEIGHT:$CARD_FONT_SIZE" \
+      icon.font="$BAR_FONT:$CARD_CONTEXT_WEIGHT:$CARD_FONT_SIZE" \
       icon.color="$MUTED_COLOR" \
       icon.padding_left="$CARD_TEXT_PAD" \
       icon.padding_right=0 \
@@ -837,6 +859,8 @@ for row in cpu memory pressure busiest open; do
       background.drawing=off \
       click_script="$PLUGIN_DIR/vitals.sh open"
 done
+  for n in 1 2 3; do card_button "claude.acct$n"; done
+card_button vitals.open
 
 # Keep this Mac awake, at the left end of the badge pill: a drawn capsule
 # (assets/capsulemark) after Amphetamine's, an empty grey outline when off,
@@ -863,15 +887,15 @@ sketchybar --add item caffeinate right \
     background.height=18 \
     background.image.drawing=on \
     background.image.scale=0.5 \
-    popup.align=left \
+    popup.align=center \
     popup.y_offset="$CARD_Y_OFFSET" \
-    popup.height="$CARD_ROW_HEIGHT" \
+    popup.height="$CARD_ROOMY_HEIGHT" \
     popup.background.drawing=on \
     popup.background.color="${CARD_COLOR:-$PILL_COLOR}" \
     popup.blur_radius="${CARD_BLUR:-0}" \
     popup.background.border_width=1 \
     popup.background.border_color="$BORDER_COLOR" \
-    popup.background.corner_radius=12 \
+    popup.background.corner_radius="$CARD_RADIUS" \
     popup.background.shadow.drawing=on \
     popup.background.shadow.color="$SHADOW_COLOR" \
     popup.background.shadow.distance=4 \
@@ -891,7 +915,7 @@ for row in state since screen toggle; do
       icon.drawing=on \
       icon.width="$CARD_CONTEXT_WIDTH" \
       icon.align=left \
-      icon.font="$BAR_FONT:$BAR_FONT_WEIGHT:$CARD_FONT_SIZE" \
+      icon.font="$BAR_FONT:$CARD_CONTEXT_WEIGHT:$CARD_FONT_SIZE" \
       icon.color="$MUTED_COLOR" \
       icon.padding_left="$CARD_TEXT_PAD" \
       icon.padding_right=0 \
@@ -904,6 +928,7 @@ for row in state since screen toggle; do
       background.drawing=off \
       click_script="$([[ "$row" == toggle ]] && print -r -- "$PLUGIN_DIR/caffeinate.sh toggle")"
 done
+card_button caffeinate.toggle
 
 # OrbStack, leftmost in the badge pill and only there while the app runs:
 # plugins/orbstack.sh hides it the moment OrbStack quits, and a hidden member
@@ -932,15 +957,15 @@ sketchybar --add item orbstack right \
     background.height=18 \
     background.image.drawing=on \
     background.image.scale=0.5 \
-    popup.align=right \
+    popup.align=center \
     popup.y_offset="$CARD_Y_OFFSET" \
-    popup.height="$CARD_ROW_HEIGHT" \
+    popup.height="$CARD_ROOMY_HEIGHT" \
     popup.background.drawing=on \
     popup.background.color="${CARD_COLOR:-$PILL_COLOR}" \
     popup.blur_radius="${CARD_BLUR:-0}" \
     popup.background.border_width=1 \
     popup.background.border_color="$BORDER_COLOR" \
-    popup.background.corner_radius=12 \
+    popup.background.corner_radius="$CARD_RADIUS" \
     popup.background.shadow.drawing=on \
     popup.background.shadow.color="$SHADOW_COLOR" \
     popup.background.shadow.distance=4 \
@@ -975,7 +1000,7 @@ for row in "${orb_rows[@]}"; do
       icon.drawing=on \
       icon.width="$CARD_CONTEXT_WIDTH" \
       icon.align=left \
-      icon.font="$BAR_FONT:$BAR_FONT_WEIGHT:$CARD_FONT_SIZE" \
+      icon.font="$BAR_FONT:$CARD_CONTEXT_WEIGHT:$CARD_FONT_SIZE" \
       icon.color="$MUTED_COLOR" \
       icon.padding_left="$CARD_TEXT_PAD" \
       icon.padding_right=0 \
@@ -988,6 +1013,7 @@ for row in "${orb_rows[@]}"; do
       background.drawing=off \
       click_script="$PLUGIN_DIR/orbstack.sh $action"
 done
+card_button orbstack.quit
 
 # Your Entra admin role (PIM), leftmost in the badge pill, only when local.sh
 # names it (PIM_ROLE) and KURO_BADGES has `pim`: a pixel crown (assets/crownmark),
@@ -1019,15 +1045,15 @@ if badge_on pim && [[ -n "$pim_env" ]]; then
       background.height=18 \
       background.image.drawing=on \
       background.image.scale=0.5 \
-      popup.align=right \
+      popup.align=center \
       popup.y_offset="$CARD_Y_OFFSET" \
-      popup.height="$CARD_ROW_HEIGHT" \
+      popup.height="$CARD_ROOMY_HEIGHT" \
       popup.background.drawing=on \
       popup.background.color="${CARD_COLOR:-$PILL_COLOR}" \
       popup.blur_radius="${CARD_BLUR:-0}" \
       popup.background.border_width=1 \
       popup.background.border_color="$BORDER_COLOR" \
-      popup.background.corner_radius=12 \
+      popup.background.corner_radius="$CARD_RADIUS" \
       popup.background.shadow.drawing=on \
       popup.background.shadow.color="$SHADOW_COLOR" \
       popup.background.shadow.distance=4 \
@@ -1046,7 +1072,7 @@ if badge_on pim && [[ -n "$pim_env" ]]; then
         icon.drawing=on \
         icon.width="$CARD_CONTEXT_WIDTH" \
         icon.align=left \
-        icon.font="$BAR_FONT:$BAR_FONT_WEIGHT:$CARD_FONT_SIZE" \
+        icon.font="$BAR_FONT:$CARD_CONTEXT_WEIGHT:$CARD_FONT_SIZE" \
         icon.color="$MUTED_COLOR" \
         icon.padding_left="$CARD_TEXT_PAD" \
         icon.padding_right=0 \
@@ -1058,16 +1084,8 @@ if badge_on pim && [[ -n "$pim_env" ]]; then
         label.padding_right="$CARD_TEXT_PAD" \
         background.drawing=off \
         click_script="$click"
-    # The two action rows are buttons: a rounded capsule the plugin lights up
-    # for the one that applies.
-    [[ "$row" == state ]] || sketchybar --set "pim.$row" \
-        label.width=96 \
-        label.align=center \
-        label.padding_right="$CARD_TEXT_PAD" \
-        label.background.drawing=on \
-        label.background.height=20 \
-        label.background.corner_radius=10 \
-        label.background.color=0x26ffffff
+    # The two action rows are buttons; pim.py lights the one that applies.
+    [[ "$row" == state ]] || card_button "pim.$row" 0x26ffffff
   done
 fi
 
@@ -1156,7 +1174,7 @@ if badge_on agents; then
       padding_left=14 \
       padding_right=14 \
       background.drawing=off \
-      popup.align=right \
+      popup.align=center \
       popup.y_offset="$CARD_Y_OFFSET" \
       popup.height="$CARD_ROW_HEIGHT" \
       popup.background.drawing=on \
@@ -1164,7 +1182,7 @@ if badge_on agents; then
       popup.blur_radius="${CARD_BLUR:-0}" \
       popup.background.border_width=1 \
       popup.background.border_color="$BORDER_COLOR" \
-      popup.background.corner_radius=12 \
+      popup.background.corner_radius="$CARD_RADIUS" \
       popup.background.shadow.drawing=on \
       popup.background.shadow.color="$SHADOW_COLOR" \
       popup.background.shadow.distance=4 \
@@ -1184,7 +1202,7 @@ if badge_on agents; then
         icon.drawing=on \
         icon.width=300 \
         icon.align=left \
-        icon.font="$BAR_FONT:$BAR_FONT_WEIGHT:$CARD_FONT_SIZE" \
+        icon.font="$BAR_FONT:$CARD_CONTEXT_WEIGHT:$CARD_FONT_SIZE" \
         icon.color=0xff8e8e93 \
         icon.padding_left="$CARD_TEXT_PAD" \
         icon.padding_right=0 \

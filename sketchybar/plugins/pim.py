@@ -68,9 +68,9 @@ def state_of(answer, role):
     return None
 
 
-INK = "0xff1c1c1e"                      # dark text on a lit button
-IDLE_BUTTON, IDLE_TEXT = "0x26ffffff", "0xff8e8e93"
-RED_BUTTON = "0xffd93a31"
+# Buttons in the cards' one style: the text's colour on a 20% tint of it.
+GOLD_BUTTON, RED_BUTTON = "0x33ffd60a", "0x33ff453a"
+IDLE_BUTTON, IDLE_TEXT = "0x14ffffff", "0xff8e8e93"
 
 
 def card(state, role):
@@ -82,9 +82,9 @@ def card(state, role):
     return {
         "pim.state": {"icon": role, "label": now[0], "color": now[1]},
         "pim.on": {"icon": "Turn it on in Entra", "label": "Activate",
-                   "color": INK if lit_on else IDLE_TEXT, "button": GOLD if lit_on else IDLE_BUTTON},
+                   "color": GOLD if lit_on else IDLE_TEXT, "button": GOLD_BUTTON if lit_on else IDLE_BUTTON},
         "pim.off": {"icon": "Turn it off in Entra", "label": "Deactivate",
-                    "color": TEXT if lit_off else IDLE_TEXT, "button": RED_BUTTON if lit_off else IDLE_BUTTON},
+                    "color": RED if lit_off else IDLE_TEXT, "button": RED_BUTTON if lit_off else IDLE_BUTTON},
     }
 
 
@@ -213,8 +213,8 @@ def self_test():
     expect(rows["pim.state"]["color"] == GOLD and rows["pim.on"]["button"] == IDLE_BUTTON
            and rows["pim.off"]["button"] == RED_BUTTON, "active: gold state, Deactivate lit, Activate quiet")
     off = card("off", "Global Administrator")
-    expect(off["pim.on"]["button"] == GOLD and off["pim.on"]["color"] == INK and off["pim.off"]["button"] == IDLE_BUTTON,
-           "not active: Activate lit gold with dark text")
+    expect(off["pim.on"]["button"] == GOLD_BUTTON and off["pim.on"]["color"] == GOLD
+           and off["pim.off"]["button"] == IDLE_BUTTON, "not active: Activate lit gold")
     expect(page_for_flip("on") == MY_ROLES and page_for_flip("off") == MY_ROLES, "the right-click opens My roles")
     expect(not ROLE_NAME.fullmatch("x'; rm -rf ~") and ROLE_NAME.fullmatch("Global Administrator"),
            "only a plain role name is used")
