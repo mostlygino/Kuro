@@ -28,6 +28,7 @@ changes nothing sends nothing. The bar never starts Clonk: its CLI opens the
 app when it is not running, so it is only called while Clonk runs.
 """
 
+import fcntl
 import hashlib
 import json
 import os
@@ -451,6 +452,50 @@ def refresh(details=False):
     write_private(STATE, json.dumps(new))
 
 
+def relayout(edge=None, previous=None, send=None, persist=True):
+    """Only the spacer, right away, when the leftmost badge came or went
+    (orbstack.sh sends badges_moved): no Clonk call, nothing else redrawn. Left
+    to the 10 s refresh, the two pills sat 28pt apart, or 4pt, until then."""
+    send = send or (lambda args: subprocess.run(["sketchybar", *args], timeout=5))
+    if previous is None:
+        try:
+            previous = json.loads(STATE.read_text(encoding="utf-8"))
+            previous = previous if isinstance(previous, dict) else {}
+        except (OSError, ValueError, RecursionError):
+            previous = {}
+    edge = edge if edge is not None else leftmost_badge()
+    if not edge:
+        return previous
+    gap = gap_width(*edge)
+    if gap == previous.get("gap"):
+        return previous
+    send(gap_args(gap))
+    updated = {**previous, "gap": gap}
+    if persist:
+        write_private(STATE, json.dumps(updated))
+    return updated
+
+
+def one_at_a_time(wait):
+    """One run of this plugin at a time, so two refreshes never interleave their
+    fades; a run that finds another under way waits up to `wait` seconds, then
+    leaves it to that one. The lock lives as long as the process."""
+    try:
+        CACHE.mkdir(parents=True, exist_ok=True)
+        handle = os.open(CACHE / "agents.lock", os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600)
+    except OSError:
+        return True
+    deadline = time.time() + wait
+    while True:
+        try:
+            fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            return True
+        except BlockingIOError:
+            if time.time() >= deadline:
+                return False
+            time.sleep(0.05)
+
+
 def open_chat(chat_id):
     if not CHAT_ID.fullmatch(chat_id) or not os.access(CLONK, os.X_OK):
         return 1
@@ -564,6 +609,14 @@ def self_test():
     expect(all(g[6] in ("out", "inout", "linear") for g in groups(tweens)), "no bounce anywhere")
     expect(gap_args(118) == ["--set", "agents_gap", "padding_left=118"] and "width" not in " ".join(gap_args(118)),
            "the spacer is padding, never a window over the badges that eats their clicks")
+    sent = []
+    state = relayout(edge=(8, 82), previous={"gap": 118, "agents": {"drawing": True}}, send=sent.append, persist=False)
+    expect(sent == [gap_args(106)] and state["gap"] == 106, "OrbStack gone: the spacer follows at once")
+    sent.clear()
+    relayout(edge=(8, 82), previous={"gap": 106}, send=sent.append, persist=False)
+    expect(sent == [], "nothing moved: nothing sent")
+    expect(relayout(edge=None, previous={"gap": 118}, send=sent.append, persist=False) == {"gap": 118} and sent == [],
+           "no badge to read: the spacer stays")
     expect(gap_width(8, 94) == 118 and gap_width(8, 82) == 106,
            "the spacer follows the leftmost badge: OrbStack's padding, or the capsule's when it is gone")
     expect(sort_out({"chats": 1}, now) == ([], [], []) and sort_out(None, now) == ([], [], []),
@@ -575,7 +628,12 @@ def main(argv):
     if argv[1:] == ["--self-test"]:
         return 1 if self_test() else 0
     if argv[1:] in (["refresh"], ["refresh", "--details"]):
-        refresh(details=argv[1:] == ["refresh", "--details"])
+        if os.environ.get("SENDER") == "badges_moved":
+            if one_at_a_time(2):
+                relayout()
+            return 0
+        if one_at_a_time(0 if argv[1:] == ["refresh"] else 3):
+            refresh(details=argv[1:] == ["refresh", "--details"])
         return 0
     if argv[1:] == ["jump"]:
         return jump()

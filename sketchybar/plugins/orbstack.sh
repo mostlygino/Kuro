@@ -69,8 +69,19 @@ render_mark() {
   esac
 }
 
+# OrbStack is the leftmost badge, so its coming and going moves where the
+# badge pill starts. The agents pill to its left sizes its spacer from that
+# (plugins/agents.py): say so the moment it changes, not at its next poll.
+badge_shown() {
+  local file="$CACHE_DIR/shown"
+  [[ -r "$file" && "$(<"$file")" == "$1" ]] && return
+  mkdir -p "$CACHE_DIR" && print -r -- "$1" > "$file"
+  sketchybar --trigger badges_moved 2>/dev/null
+}
+
 hide_badge() {
   sketchybar --set orbstack drawing=off popup.drawing=off
+  badge_shown off
 }
 
 # Immediate feedback on the row that was clicked, because a Compose stop can
@@ -326,6 +337,7 @@ if [[ "$mood" != busy ]]; then
 fi
 
 motion_show orbstack "$mood" render_mark "$CACHE_DIR"
+badge_shown on
 
 # Rows in use are filled from the detail file; the rest are taken off the card.
 "${0:A:h}/popup_rows.sh" "$DETAIL_FILE"

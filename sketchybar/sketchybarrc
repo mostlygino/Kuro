@@ -1016,6 +1016,10 @@ done
 # last hour, busy; a row opens its chat, a right-click on the badge opens the
 # chat that has waited longest.
 if badge_on agents; then
+  # Sent by orbstack.sh when the leftmost badge comes or goes: the spacer below
+  # follows at once, not at the next 10 s refresh.
+  sketchybar --add event badges_moved
+  rm -f "${XDG_CACHE_HOME:-$HOME/.cache}/sketchybar/orbstack/shown"
   sketchybar --add item agents_gap right \
     --set agents_gap \
       drawing=off \
@@ -1085,7 +1089,7 @@ if badge_on agents; then
       popup.background.shadow.angle=270 \
       script="/usr/bin/python3 -I '$PLUGIN_DIR/agents.py' refresh" \
       click_script="$PLUGIN_DIR/card_click.sh agents" \
-    --subscribe agents system_woke
+    --subscribe agents system_woke badges_moved
   rm -f "${XDG_CACHE_HOME:-$HOME/.cache}/sketchybar/agents-shown"   # made new: draw it again
   # 18 slots the plugin fills by kind: a project header, an agent (name, title
   # and status), and under it what the agent says it is doing, across the full
