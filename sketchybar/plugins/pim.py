@@ -68,13 +68,23 @@ def state_of(answer, role):
     return None
 
 
+INK = "0xff1c1c1e"                      # dark text on a lit button
+IDLE_BUTTON, IDLE_TEXT = "0x26ffffff", "0xff8e8e93"
+RED_BUTTON = "0xffd93a31"
+
+
 def card(state, role):
-    """The card's rows: what the role is now, and the two ways to the PIM page."""
-    now = {"on": ("active", GOLD), "off": ("not active", TEXT), "out": ("az: not signed in", RED)}[state]
+    """The card's rows: the role and its state, then the two buttons. The one
+    that applies is lit (gold to activate, red to deactivate), the other one
+    quiet; both open Entra's PIM page."""
+    now = {"on": ("\u25cf  Active", GOLD), "off": ("Off", TEXT), "out": ("az signed out", RED)}[state]
+    lit_on, lit_off = state != "on", state == "on"
     return {
         "pim.state": {"icon": role, "label": now[0], "color": now[1]},
-        "pim.on": {"icon": "Activate", "label": "Eligible ↗", "color": GOLD if state != "on" else MUTED},
-        "pim.off": {"icon": "Deactivate", "label": "Active ↗", "color": TEXT if state == "on" else MUTED},
+        "pim.on": {"icon": "Turn it on in Entra", "label": "Activate",
+                   "color": INK if lit_on else IDLE_TEXT, "button": GOLD if lit_on else IDLE_BUTTON},
+        "pim.off": {"icon": "Turn it off in Entra", "label": "Deactivate",
+                    "color": TEXT if lit_off else IDLE_TEXT, "button": RED_BUTTON if lit_off else IDLE_BUTTON},
     }
 
 
@@ -149,6 +159,8 @@ def refresh():
     args = ["--set", "pim", "drawing=on", f"background.image={image}"]
     for item, row in card(state, role).items():
         args += ["--set", item, f"icon={row['icon']}", f"label={row['label']}", f"label.color={row['color']}"]
+        if "button" in row:
+            args += [f"label.background.color={row['button']}"]
     subprocess.run(["sketchybar", *args], timeout=5)
     CACHE.mkdir(parents=True, exist_ok=True)
     STATE.write_text(state, encoding="utf-8")
@@ -198,9 +210,11 @@ def self_test():
     expect(state_of((1, "", "Connection reset"), "Global Administrator") is None
            and state_of((0, "not json", ""), "Global Administrator") is None, "a failed check is no answer")
     rows = card("on", "Global Administrator")
-    expect(rows["pim.state"]["label"] == "active" and rows["pim.state"]["color"] == GOLD
-           and rows["pim.on"]["color"] == MUTED, "active: gold, and Activate is muted")
-    expect(card("off", "Global Administrator")["pim.on"]["color"] == GOLD, "not active: Activate stands out")
+    expect(rows["pim.state"]["color"] == GOLD and rows["pim.on"]["button"] == IDLE_BUTTON
+           and rows["pim.off"]["button"] == RED_BUTTON, "active: gold state, Deactivate lit, Activate quiet")
+    off = card("off", "Global Administrator")
+    expect(off["pim.on"]["button"] == GOLD and off["pim.on"]["color"] == INK and off["pim.off"]["button"] == IDLE_BUTTON,
+           "not active: Activate lit gold with dark text")
     expect(page_for_flip("on") == MY_ROLES and page_for_flip("off") == MY_ROLES, "the right-click opens My roles")
     expect(not ROLE_NAME.fullmatch("x'; rm -rf ~") and ROLE_NAME.fullmatch("Global Administrator"),
            "only a plain role name is used")

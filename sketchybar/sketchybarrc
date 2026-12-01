@@ -1058,6 +1058,16 @@ if badge_on pim && [[ -n "$pim_env" ]]; then
         label.padding_right="$CARD_TEXT_PAD" \
         background.drawing=off \
         click_script="$click"
+    # The two action rows are buttons: a rounded capsule the plugin lights up
+    # for the one that applies.
+    [[ "$row" == state ]] || sketchybar --set "pim.$row" \
+        label.width=96 \
+        label.align=center \
+        label.padding_right="$CARD_TEXT_PAD" \
+        label.background.drawing=on \
+        label.background.height=20 \
+        label.background.corner_radius=10 \
+        label.background.color=0x26ffffff
   done
 fi
 
