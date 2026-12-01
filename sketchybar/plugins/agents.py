@@ -317,6 +317,16 @@ def gap_width(padding_left, padding_right):
     return int(padding_right + padding_left + ITEM_GAP)
 
 
+def gap_args(gap):
+    """The spacer's room as padding around nothing, not as width. An item's
+    width is its own window on the bar, and a 118pt spacer window lay over the
+    OrbStack, keep-awake and vitals badges, so their clicks went to it and did
+    nothing (2026-12-01). The spacer is now 0pt wide with dynamic width (a
+    fixed width ignores padding) and its room is padding, which has no window,
+    as the badges' own large paddings do."""
+    return ["--set", "agents_gap", f"padding_left={int(gap)}"]
+
+
 def leftmost_badge():
     """(padding_left, padding_right) of the leftmost badge on the bar now, or None."""
     for name in BADGES:
@@ -434,7 +444,7 @@ def refresh(details=False):
     drawn = marks()
     now_args, tweens = badge_motion(shown, previous.get("agents") or {}, drawn)
     if gap is not None and gap != previous.get("gap"):
-        now_args = ["--set", "agents_gap", f"width={gap}"] + now_args
+        now_args = gap_args(gap) + now_args
     old_rows = {k: v for k, v in previous.items() if k.startswith("agents.row")}
     row_now, row_tweens = render_rows(rows, old_rows)
     apply(now_args + style_args(rows, old_rows) + row_now, tweens + row_tweens, final_args(shown, rows, drawn))
@@ -552,6 +562,8 @@ def self_test():
     expect(["agents_gap", "drawing", "=", "off", str(FADE_OUT), "0", "linear"] in groups(tweens),
            "the pill fades out and goes with its gap")
     expect(all(g[6] in ("out", "inout", "linear") for g in groups(tweens)), "no bounce anywhere")
+    expect(gap_args(118) == ["--set", "agents_gap", "padding_left=118"] and "width" not in " ".join(gap_args(118)),
+           "the spacer is padding, never a window over the badges that eats their clicks")
     expect(gap_width(8, 94) == 118 and gap_width(8, 82) == 106,
            "the spacer follows the leftmost badge: OrbStack's padding, or the capsule's when it is gone")
     expect(sort_out({"chats": 1}, now) == ([], [], []) and sort_out(None, now) == ([], [], []),

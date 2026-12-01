@@ -1007,7 +1007,11 @@ done
 # so the next item is placed from the leftmost badge's image plus its
 # padding_right, not from where the pill is drawn. agents.py sizes `agents_gap`
 # from whichever badge is leftmost right now (OrbStack comes and goes), so the
-# two pills stay ITEM_GAP apart; a live width change relayouts at once.
+# two pills stay ITEM_GAP apart; a live change relayouts at once. The room is
+# the spacer's padding_left around 0pt of content, never its width: an item's
+# width is a window, and a 118pt spacer window lay over OrbStack, keep-awake
+# and vitals and swallowed their clicks (2026-12-01). Padding only counts for
+# an item of dynamic width, so the spacer has none set.
 # The card lists what needs you first: waiting (and for how long), failed in the
 # last hour, busy; a row opens its chat, a right-click on the badge opens the
 # chat that has waited longest.
@@ -1016,10 +1020,15 @@ if badge_on agents; then
     --set agents_gap \
       drawing=off \
       display=1 \
-      width="$ITEM_GAP" \
       icon.drawing=off \
+      icon.width=0 \
+      icon.padding_left=0 \
+      icon.padding_right=0 \
       label.drawing=off \
-      padding_left=0 \
+      label.width=0 \
+      label.padding_left=0 \
+      label.padding_right=0 \
+      padding_left="$ITEM_GAP" \
       padding_right=0 \
       background.drawing=off
   sketchybar --add item agents_ask right \
