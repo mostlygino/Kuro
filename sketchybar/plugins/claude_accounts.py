@@ -876,7 +876,7 @@ def account_rows(cli, plugin, status):
         click = (f"CLAUDE_ACCOUNTS_CLI='{cli}' /usr/bin/python3 -I '{plugin}' switch '{target}'"
                  if target else "")
         state[item] = {"drawing": True, "icon": context, "label": value, "color": colour, "click": click,
-                       "button": BUTTON if click else NO_BUTTON}
+                       "button": BUTTON if value == "switch" else NO_BUTTON}
     return state
 
 
@@ -1086,6 +1086,11 @@ def self_test():
            "the switch capsule goes with its text, and the live row's value lines up right")
     expect(f"label.background.color={BUTTON}" in render_rows({"claude.acct1": standby}, {})[0],
            "a standby row comes in as a button")
+    spent = account_rows("cli", "plugin", {"accounts": [
+        {"id": "acc-1", "label": "me@work.example.com", "status": "active"},
+        {"id": "acc-2", "label": "me@work.example.nl", "status": "limitReached"}]})
+    expect(spent.get("claude.acct2", {}).get("button") == NO_BUTTON and spent.get("claude.acct1", {}).get("button") == NO_BUTTON,
+           "neither the live row nor a spent standby draws a capsule")
 
     # Auto-switch is Clonk's: Kuro only sees it, says it once, and never switches itself.
     import inspect
