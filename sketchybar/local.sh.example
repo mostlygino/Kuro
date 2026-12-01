@@ -28,6 +28,12 @@
 # an account with room; you confirm it in Clonk. Off when unset.
 # export CLAUDE_AUTO_SWITCH=1
 
+# A crown for an Entra admin role you activate through PIM: gold while it is
+# active, read with the Azure CLI you are signed in to. Turning it on or off
+# opens Entra's PIM page (MFA there). Add `pim` to KURO_BADGES as well.
+# export PIM_ROLE="Global Administrator"
+# export PIM_AZ=/opt/homebrew/bin/az
+
 # What clicking the app name beside the workspaces does. Nothing by default;
 # plugins/hyper_m.sh presses control-option-command-shift-M, for a launcher.
 # export FRONT_APP_CLICK="$HOME/.config/sketchybar/plugins/hyper_m.sh"

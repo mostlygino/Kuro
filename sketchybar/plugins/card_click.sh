@@ -48,5 +48,7 @@ case "$item" in
   vitals)     exec "$PLUGINS/vitals.sh" open ;;
   # The chat that has waited longest, in Clonk; the card when nothing waits.
   agents)     /usr/bin/python3 -I "$PLUGINS/agents.py" jump || toggle_card ;;
+  # Entra's PIM page for your admin role; the state comes back on the next poll.
+  pim)        exec /usr/bin/python3 -I "$PLUGINS/pim.py" flip ;;
   *)          toggle_card ;;
 esac

@@ -59,7 +59,7 @@ PINK = "0xffff6ac1"                     # Kuro's pink, as in the Claude card
 RED = "0xffff453a"
 ERROR_WINDOW = 3600                     # seconds a failed chat stays in the card
 FADE_IN, FADE_OUT = 220, 160            # ms: the badge coming and going
-BADGES = ("orbstack", "caffeinate", "vitals", "claude", "tailscale", "wifi", "battery")   # left to right
+BADGES = ("pim", "orbstack", "caffeinate", "vitals", "claude", "tailscale", "wifi", "battery")   # left to right
 ITEM_GAP = 16                           # colors.sh's gap between pills, as badge_gap
 CHAT_ID = re.compile(r"[0-9a-fA-F-]{8,64}")
 PLAIN_PATH = re.compile(r"/[A-Za-z0-9._/-]+")
@@ -615,7 +615,7 @@ def self_test():
     sent.clear()
     relayout(edge=(8, 82), previous={"gap": 106}, send=sent.append, persist=False)
     expect(sent == [], "nothing moved: nothing sent")
-    expect(relayout(edge=None, previous={"gap": 118}, send=sent.append, persist=False) == {"gap": 118} and sent == [],
+    expect(relayout(edge=False, previous={"gap": 118}, send=sent.append, persist=False) == {"gap": 118} and sent == [],
            "no badge to read: the spacer stays")
     expect(gap_width(8, 94) == 118 and gap_width(8, 82) == 106,
            "the spacer follows the leftmost badge: OrbStack's padding, or the capsule's when it is gone")

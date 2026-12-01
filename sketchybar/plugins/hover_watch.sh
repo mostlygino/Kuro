@@ -26,4 +26,4 @@ fi
 
 /usr/bin/pkill -KILL -x hoverwatch 2>/dev/null && sleep 0.2
 
-"$WATCHER" agents orbstack caffeinate claude wifi tailscale vitals battery media_pill clock &!
+"$WATCHER" agents pim orbstack caffeinate claude wifi tailscale vitals battery media_pill clock &!

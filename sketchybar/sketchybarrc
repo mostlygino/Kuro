@@ -285,7 +285,7 @@ BADGE_INSET=10
 # The badges, left to right, and the ones this bar has (KURO_BADGES, colors.sh).
 # A badge that is off is never made: no item, no card, no script, so the Claude
 # one never touches the keychain and the vitals one never polls.
-BADGE_ORDER=(orbstack caffeinate vitals claude tailscale wifi battery)
+BADGE_ORDER=(pim orbstack caffeinate vitals claude tailscale wifi battery)
 badge_on() { [[ " $KURO_BADGES " == *" $1 "* ]]; }
 
 # Where each mark's ink sits in its box, left and right, in points: the battery
@@ -294,8 +294,8 @@ badge_on() { [[ " $KURO_BADGES " == *" $1 "* ]]; }
 # the right, the capsule 2 and 1, the orb 2 and 2. Measured on the bar rather
 # than computed, because antialiased edges read differently at this size.
 typeset -A INK_L INK_R PAD_L PAD_R
-INK_L=(orbstack 2 caffeinate 2 vitals 1 claude 0 tailscale 2 wifi 0 battery 0)
-INK_R=(orbstack 2 caffeinate 1 vitals 2 claude 0 tailscale 2 wifi 0 battery 0)
+INK_L=(pim 2 orbstack 2 caffeinate 2 vitals 1 claude 0 tailscale 2 wifi 0 battery 0)
+INK_R=(pim 2 orbstack 2 caffeinate 1 vitals 2 claude 0 tailscale 2 wifi 0 battery 0)
 
 # Each badge's padding_right leaves ITEM_GAP of clear desktop between its ink
 # and its right neighbour's, so it is the neighbour's plus the gap less the two
@@ -988,6 +988,78 @@ for row in "${orb_rows[@]}"; do
       background.drawing=off \
       click_script="$PLUGIN_DIR/orbstack.sh $action"
 done
+
+# Your Entra admin role (PIM), leftmost in the badge pill, only when local.sh
+# names it (PIM_ROLE) and KURO_BADGES has `pim`: a pixel crown (assets/crownmark),
+# gold while the role is active, dim grey when not, grey with a red dot when az
+# is not signed in. plugins/pim.py reads the state with az every 30 s and on the
+# card; turning the role on or off opens Entra's PIM page (MFA there), because
+# Azure CLI's Graph token has no PIM scope. Right-click opens it straight away.
+# The role and the az path ride along in the script: a plugin does not inherit
+# this shell's environment, so only a plain name and a plain path are baked in.
+pim_env=""
+if [[ "$PIM_ROLE" =~ "^[A-Za-z0-9 .()&-]{2,80}$" && "${PIM_AZ:-/opt/homebrew/bin/az}" =~ '^/[A-Za-z0-9._/-]+$' ]]; then
+  pim_env="PIM_ROLE='$PIM_ROLE' PIM_AZ='${PIM_AZ:-/opt/homebrew/bin/az}' "
+fi
+if badge_on pim && [[ -n "$pim_env" ]]; then
+  sketchybar --add event pim_now
+  rm -f "${XDG_CACHE_HOME:-$HOME/.cache}/sketchybar/pim/shown"
+  sketchybar --add item pim right \
+    --set pim \
+      drawing=off \
+      display=1 \
+      update_freq=30 \
+      width=18 \
+      icon.drawing=off \
+      label.drawing=off \
+      padding_left="${PAD_L[pim]}" \
+      padding_right="${PAD_R[pim]}" \
+      background.drawing=on \
+      background.color="$TRANSPARENT" \
+      background.height=18 \
+      background.image.drawing=on \
+      background.image.scale=0.5 \
+      popup.align=right \
+      popup.y_offset="$CARD_Y_OFFSET" \
+      popup.height="$CARD_ROW_HEIGHT" \
+      popup.background.drawing=on \
+      popup.background.color="${CARD_COLOR:-$PILL_COLOR}" \
+      popup.blur_radius="${CARD_BLUR:-0}" \
+      popup.background.border_width=1 \
+      popup.background.border_color="$BORDER_COLOR" \
+      popup.background.corner_radius=12 \
+      popup.background.shadow.drawing=on \
+      popup.background.shadow.color="$SHADOW_COLOR" \
+      popup.background.shadow.distance=4 \
+      popup.background.shadow.angle=270 \
+      script="${pim_env}/usr/bin/python3 -I '$PLUGIN_DIR/pim.py' refresh" \
+      click_script="$PLUGIN_DIR/card_click.sh pim" \
+    --subscribe pim system_woke pim_now
+  for row in state on off; do
+    case "$row" in
+      state) click="" ;;
+      *) click="/usr/bin/python3 -I '$PLUGIN_DIR/pim.py' open $row" ;;
+    esac
+    sketchybar --add item "pim.$row" popup.pim \
+      --set "pim.$row" \
+        y_offset=0 \
+        icon.drawing=on \
+        icon.width="$CARD_CONTEXT_WIDTH" \
+        icon.align=left \
+        icon.font="$BAR_FONT:$BAR_FONT_WEIGHT:$CARD_FONT_SIZE" \
+        icon.color="$MUTED_COLOR" \
+        icon.padding_left="$CARD_TEXT_PAD" \
+        icon.padding_right=0 \
+        label.font="$BAR_FONT:$BAR_FONT_WEIGHT:$CARD_FONT_SIZE" \
+        label.color="$TEXT_COLOR" \
+        label.width="$CARD_VALUE_WIDTH" \
+        label.align=right \
+        label.padding_left=0 \
+        label.padding_right="$CARD_TEXT_PAD" \
+        background.drawing=off \
+        click_script="$click"
+  done
+fi
 
 # Clonk's agents, in a pill of their own left of the badges, the third pill from
 # the right, only there while there is something to say. Two drawn marks in the
