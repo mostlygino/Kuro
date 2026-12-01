@@ -30,9 +30,10 @@
 # whatever assertions are held. Its colour is indigo, on the capsule and in the card. `pmset -a disablesleep 1` stops that, and it
 # is root's, so the card's button runs the real command through sudo, which
 # asks as sudo always does on this Mac (KEEPAWAKE_TAP_CARD names a program to
-# show while it waits, Gino's YubiKey card). Nothing here weakens sudo: no
-# sudoers rule, no stored secret; `sudo -n` is tried first only so a rule you
-# add yourself is used. The capsule's amber half turns indigo while it holds.
+# show while it waits, a security-key card, say). Kuro installs no sudoers rule and
+# keeps no secret; `sudo -n` is tried first, so an off-only rule you add
+# (local.sh.example) lets the battery floor and Restore turn lid sleep back on
+# with nobody there to tap. The capsule's amber half turns indigo while it holds.
 #
 # It is a setting that outlives everything, a reboot included, so it is never
 # left behind: the file `lid` says Kuro turned it on (written before asking,

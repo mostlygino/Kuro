@@ -40,9 +40,13 @@
 # is changed). Turning keep-awake off ends it, and on battery at
 # KEEPAWAKE_MIN_BATTERY percent or less both go off. Off when unset.
 # KEEPAWAKE_TAP_CARD is a program shown while sudo waits (for a security key).
+# The switch-off at the battery floor asks sudo too, and nobody may be there to
+# answer. A sudoers rule for the off alone lets it through unattended and
+# grants nothing else (`visudo -cf` it, then install 0440 root:wheel):
+#   you ALL=(root) NOPASSWD: /usr/bin/pmset -a disablesleep 0
 # export KEEPAWAKE_LID=1
 # export KEEPAWAKE_MIN_BATTERY=20
-# export KEEPAWAKE_TAP_CARD="$HOME/.local/bin/yubikey-tap"
+# export KEEPAWAKE_TAP_CARD="$HOME/.local/bin/your-tap-card"
 
 # What clicking the app name beside the workspaces does. Nothing by default;
 # plugins/hyper_m.sh presses control-option-command-shift-M, for a launcher.
