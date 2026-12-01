@@ -72,10 +72,15 @@ render_mark() {
 # OrbStack is the leftmost badge, so its coming and going moves where the
 # badge pill starts. The agents pill to its left sizes its spacer from that
 # (plugins/agents.py): say so the moment it changes, not at its next poll.
+# Set out here: inside a function $0 is the function's name, not this file.
+BADGE_CHAIN="${0:A:h}/badge_chain.sh"
 badge_shown() {
   local file="$CACHE_DIR/shown"
   [[ -r "$file" && "$(<"$file")" == "$1" ]] && return
   mkdir -p "$CACHE_DIR" && print -r -- "$1" > "$file"
+  # The crown to its left now measures from the next badge that shows, then
+  # the agents spacer from the crown.
+  "$BADGE_CHAIN" apply $([[ "$1" == off ]] && print orbstack)
   sketchybar --trigger badges_moved 2>/dev/null
 }
 

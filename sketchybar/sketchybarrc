@@ -299,40 +299,21 @@ sketchybar --set clock.calendar label.background.height=20 label.background.corn
 # say, so the gap to the clock pill is a spacer item, `badge_gap`, the same way
 # `pill_gap` separates the two pills on the left.
 #
-# 10pt matches the clock pill, measured from its border to the first glyph.
-BADGE_INSET=10
-# The badges, left to right, and the ones this bar has (KURO_BADGES, colors.sh).
-# A badge that is off is never made: no item, no card, no script, so the Claude
-# one never touches the keychain and the vitals one never polls.
-BADGE_ORDER=(pim orbstack caffeinate vitals claude tailscale wifi battery)
+# BADGE_INSET is 10pt, matching the clock pill from its border to the first glyph.
+# It, BADGE_ORDER, the ink margins and the chain itself live in
+# plugins/badge_chain.sh, which orbstack.sh runs again when OrbStack shows or
+# hides: a chain worked out once, here, left the crown 26pt from the capsule
+# whenever OrbStack was gone. A badge that is off is never made: no item, no
+# card, no script, so the Claude one never touches the keychain and the vitals
+# one never polls.
+source "$PLUGIN_DIR/badge_chain.sh"
 badge_on() { [[ " $KURO_BADGES " == *" $1 "* ]]; }
-
-# Where each mark's ink sits in its box, left and right, in points: the battery
-# ring, the burst and the Wi-Fi dots (a 26pt box, the rest are 18) run edge to
-# edge, the drawn shield from 2 to 16, the ghost 1pt in from the left and 2 from
-# the right, the capsule 2 and 1, the orb 2 and 2. Measured on the bar rather
-# than computed, because antialiased edges read differently at this size.
-typeset -A INK_L INK_R PAD_L PAD_R
-INK_L=(pim 2 orbstack 2 caffeinate 2 vitals 1 claude 0 tailscale 2 wifi 0 battery 0)
-INK_R=(pim 2 orbstack 2 caffeinate 1 vitals 2 claude 0 tailscale 2 wifi 0 battery 0)
-
-# Each badge's padding_right leaves ITEM_GAP of clear desktop between its ink
-# and its right neighbour's, so it is the neighbour's plus the gap less the two
-# margins that face each other: it builds from the right edge, over the badges
-# that are on. A fixed chain, as this was until 2026-10-20, left a gap twice the
-# size wherever a badge was taken out. The rightmost carries the pill's inset;
-# every badge's padding_left is the inset less its left margin, which only shows
-# on whichever one is leftmost (OrbStack, while it runs, then the capsule).
-prev=""
-for (( i = ${#BADGE_ORDER}; i >= 1; i-- )); do
-  b=${BADGE_ORDER[$i]}
-  badge_on "$b" || continue
-  if [[ -z "$prev" ]]; then PAD_R[$b]=$(( BADGE_INSET - INK_R[$b] ))
-  else PAD_R[$b]=$(( PAD_R[$prev] + ITEM_GAP - INK_R[$b] - INK_L[$prev] )); fi
-  PAD_L[$b]=$(( BADGE_INSET - INK_L[$b] ))
-  prev=$b
-done
-unset prev b
+badges_on_now=()
+for b in "${BADGE_ORDER[@]}"; do badge_on "$b" && badges_on_now+=("$b"); done
+badge_chain "${badges_on_now[*]}" "${badges_on_now[*]}"
+unset b badges_on_now
+# OrbStack's first poll says whether it shows, and lays the chain out for that.
+rm -f "${XDG_CACHE_HOME:-$HOME/.cache}/sketchybar/orbstack/shown"
 
 sketchybar --add item badge_gap right \
   --set badge_gap \
@@ -1119,7 +1100,6 @@ if badge_on agents; then
   # Sent by orbstack.sh when the leftmost badge comes or goes: the spacer below
   # follows at once, not at the next 10 s refresh.
   sketchybar --add event badges_moved
-  rm -f "${XDG_CACHE_HOME:-$HOME/.cache}/sketchybar/orbstack/shown"
   sketchybar --add item agents_gap right \
     --set agents_gap \
       drawing=off \
