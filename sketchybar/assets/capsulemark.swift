@@ -2,8 +2,14 @@
 // for keeping a Mac awake: an empty grey outline while the Mac sleeps as usual,
 // half amber and half white with a gloss along it while it is kept awake.
 //
-//   capsulemark --state on|off --out /path.png
+//   capsulemark --state on|off|lid --out /path.png
 //   capsulemark --state on --from-state off --transition /path/dir
+//
+// `lid` is on, and awake with the lid closed too (plugins/caffeinate.sh,
+// KEEPAWAKE_LID): the same capsule with its amber half indigo, the colour the
+// card uses for lid-closed, eased across when it changes. Indigo because every
+// other colour on the bar already means something (pink waits, red failed,
+// gold is PIM, green connected, amber is plain keep-awake).
 //
 // It was a coffee cup until 2026-09-29. The capsule does what a capsule does:
 // switched on, its two halves part a fraction and snap back together on a
@@ -38,6 +44,7 @@ struct RGBA { var r, g, b, a: CGFloat }
 let amber = RGBA(r: 1, g: 0x9f / 255, b: 0x0a / 255, a: 1)
 let cream = RGBA(r: 0.97, g: 0.96, b: 0.94, a: 1)
 let grey = RGBA(r: 0x8e / 255, g: 0x8e / 255, b: 0x93 / 255, a: 1)
+let indigo = RGBA(r: 0x7d / 255, g: 0x7a / 255, b: 1, a: 1)   // 0xff7d7aff, as in the card
 
 func mix(_ a: RGBA, _ b: RGBA, _ t: CGFloat) -> RGBA {
     RGBA(r: a.r + (b.r - a.r) * t, g: a.g + (b.g - a.g) * t, b: a.b + (b.b - a.b) * t, a: a.a + (b.a - a.a) * t)
@@ -62,12 +69,11 @@ func argument(_ name: String) -> String? {
     guard let i = a.firstIndex(of: "--" + name), i + 1 < a.count else { return nil }
     return a[i + 1]
 }
-func state(_ name: String) -> Bool {
-    switch argument(name) {
-    case "on": return true
-    case "off", nil: return false
-    default: fail("--\(name) is on or off")
-    }
+enum Mode: String { case off, on, lid }
+func state(_ name: String) -> Mode {
+    guard let value = argument(name) else { return .off }
+    guard let mode = Mode(rawValue: value) else { fail("--\(name) is on, off or lid") }
+    return mode
 }
 
 /// One frame: the outline's colour, how far the halves stand apart, how much
@@ -79,12 +85,15 @@ struct Frame {
     var fill: CGFloat
     var glint: CGFloat?
     var gloss: CGFloat
+    var lid: CGFloat = 0     // amber (0) to indigo (1)
 }
+func tinted(_ lid: CGFloat) -> RGBA { mix(amber, indigo, smooth(lid)) }
 
-func frame(on: Bool) -> Frame {
-    on ? Frame(outline: mix(amber, RGBA(r: 0, g: 0, b: 0, a: 1), 0.25), parting: 0, fill: 1, glint: nil, gloss: 1)
+func frame(on: Bool, lid: CGFloat = 0) -> Frame {
+    on ? Frame(outline: mix(tinted(lid), RGBA(r: 0, g: 0, b: 0, a: 1), 0.25), parting: 0, fill: 1, glint: nil, gloss: 1, lid: lid)
        : Frame(outline: grey, parting: 0, fill: 0, glint: nil, gloss: 0)
 }
+func frame(_ mode: Mode) -> Frame { frame(on: mode != .off, lid: mode == .lid ? 1 : 0) }
 
 /// Half a capsule in its own coordinates, the seam at x = 0: the left half
 /// runs to its rounded end at -length/2, the right half to +length/2.
@@ -131,7 +140,7 @@ func draw(_ f: Frame) -> CGImage {
             ctx.addPath(path)
             ctx.clip()
             let reach = (length / 2 + 0.5) * smooth(f.fill)
-            let colour = left ? amber : cream
+            let colour = left ? tinted(f.lid) : cream
             let lit = mix(colour, RGBA(r: 1, g: 1, b: 1, a: 1), 0.35)
             let shade = mix(colour, RGBA(r: 0, g: 0, b: 0, a: 1), 0.12)
             if let gradient = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(),
@@ -220,17 +229,23 @@ func writeSequence(_ images: [CGImage], to path: String) {
     }
 }
 
-let on = state("state")
+let mode = state("state")
+let on = mode != .off
 guard argument("out") != nil || argument("transition") != nil else { fail("--out or --transition") }
-if let out = argument("out") { write(draw(frame(on: on)), to: URL(fileURLWithPath: out)) }
+if let out = argument("out") { write(draw(frame(mode)), to: URL(fileURLWithPath: out)) }
 
 if let dir = argument("transition") {
-    let wasOn = state("from-state")
-    let rest = frame(on: on)
+    let was = state("from-state")
+    let wasOn = was != .off
+    let rest = frame(mode)
     let frames = (1...transitionFrames).map { step -> CGImage in
         let t = CGFloat(step) / CGFloat(transitionFrames + 1)
-        if on == wasOn { return draw(rest) }
-        let lit = frame(on: true), dark = frame(on: false)
+        if mode == was { return draw(rest) }
+        if on == wasOn {
+            // Between on and lid only the colour eases across, amber to indigo.
+            return draw(frame(on: true, lid: mode == .lid ? span(t, 0, 0.8) : 1 - span(t, 0, 0.8)))
+        }
+        let lit = frame(on: true, lid: mode == .lid || was == .lid ? 1 : 0), dark = frame(on: false)
         if on {
             // Part, then snap back on a spring; fill from the seam out; the
             // glint runs once along it as the colour settles.
@@ -240,7 +255,8 @@ if let dir = argument("transition") {
                 parting: maxParting * part,
                 fill: smooth(span(t, 0.18, 0.45)),
                 glint: t > 0.5 ? -1.1 + 2.2 * smooth(span(t, 0.5, 0.45)) : nil,
-                gloss: smooth(span(t, 0.45, 0.4))))
+                gloss: smooth(span(t, 0.45, 0.4)),
+                lid: mode == .lid ? smooth(span(t, 0.55, 0.4)) : 0))
         }
         // Off: the gloss and the colour drain while the halves open a little
         // and close again, empty.
@@ -249,7 +265,8 @@ if let dir = argument("transition") {
             parting: maxParting * 0.7 * sin(.pi * span(t, 0.05, 0.8)),
             fill: 1 - smooth(span(t, 0, 0.6)),
             glint: nil,
-            gloss: 1 - smooth(span(t, 0, 0.3))))
+            gloss: 1 - smooth(span(t, 0, 0.3)),
+            lid: was == .lid ? 1 - smooth(span(t, 0, 0.3)) : 0))
     }
     writeSequence(frames, to: dir)
 }

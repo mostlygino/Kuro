@@ -153,7 +153,7 @@ right-click opens its card.
 
 | Badge | Click | Right-click |
 |---|---|---|
-| **Keep awake** | how long the Mac has been kept awake, since when, the screen saver; off, the last session | keep awake / let it sleep |
+| **Keep awake** | how long the Mac has been kept awake, since when, the screen saver; off, the last session | keep awake / let it sleep; also with the lid closed (`KEEPAWAKE_LID`) |
 | **Agents** | waiting agents first (and for how long), then failed, then busy, grouped by project, each with what it is doing; a row opens its chat | opens the chat that has waited longest |
 | **Claude usage** | the session and the week of the live account, your accounts with the live one in pink, and which account new terminals use | opens the card |
 | **Tailscale** | on or off since when, tailnet, address, and the exit node with a row that turns it on or off | connect / disconnect |
@@ -189,7 +189,11 @@ PNG the bar shows; `docs/make_states.py` rebuilds the sheet from them.
   the colour fills from the seam and a glint runs once along it; switched off,
   the colour drains as the halves open and close again, empty. It holds
   `caffeinate` and the screen saver both, and puts the screen saver back as it
-  was.
+  was. With `KEEPAWAKE_LID=1` in `local.sh` its card can also keep the Mac awake
+  with the lid closed, on battery too, for agents that should keep running:
+  `sudo pmset -a disablesleep 1` through your usual sudo prompt, the capsule
+  turning indigo while it holds. It never outlives keep-awake, a reload or a
+  reboot, and both switch off on battery at `KEEPAWAKE_MIN_BATTERY` percent (20).
 - **Claude** is a burst whose eight rays go out as the five-hour session is
   spent. With no reading for twenty minutes it does not guess: the rays go out
   clockwise and a red dot pops into the hub. When the weekly limit is spent

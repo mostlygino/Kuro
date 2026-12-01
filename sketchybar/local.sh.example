@@ -34,6 +34,16 @@
 # export PIM_ROLE="Global Administrator"
 # export PIM_AZ=/opt/homebrew/bin/az
 
+# Keep-awake can also keep the Mac awake with the lid closed, on battery too,
+# so agents keep running: a second button in its card, which runs
+# `sudo pmset -a disablesleep 1` (your usual sudo prompt; nothing about sudo
+# is changed). Turning keep-awake off ends it, and on battery at
+# KEEPAWAKE_MIN_BATTERY percent or less both go off. Off when unset.
+# KEEPAWAKE_TAP_CARD is a program shown while sudo waits (for a security key).
+# export KEEPAWAKE_LID=1
+# export KEEPAWAKE_MIN_BATTERY=20
+# export KEEPAWAKE_TAP_CARD="$HOME/.local/bin/yubikey-tap"
+
 # What clicking the app name beside the workspaces does. Nothing by default;
 # plugins/hyper_m.sh presses control-option-command-shift-M, for a launcher.
 # export FRONT_APP_CLICK="$HOME/.config/sketchybar/plugins/hyper_m.sh"

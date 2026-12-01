@@ -32,6 +32,7 @@ python3 sketchybar/plugins/since.py --self-test >/dev/null || fail "since.py --s
 python3 -I sketchybar/plugins/claude_accounts.py --self-test || fail "claude_accounts.py --self-test"
 python3 -I sketchybar/plugins/agents.py --self-test || fail "agents.py --self-test"
 zsh sketchybar/plugins/badge_chain.sh --self-test || fail "badge_chain.sh --self-test"
+zsh sketchybar/plugins/caffeinate.sh --self-test || fail "caffeinate.sh --self-test"
 
 step "Swift helpers compile"
 for f in $ASSETS/*.swift; do

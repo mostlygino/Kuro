@@ -889,7 +889,7 @@ sketchybar --add item caffeinate right \
 # saver, and a row that switches it. Off, it is the first row and the switch.
 # Aligned left, not right like the others: the capsule is the pill's first badge,
 # so a right-aligned card would hang out past the pill's left end.
-for row in state since screen toggle; do
+for row in state since screen toggle lid; do
   sketchybar --add item "caffeinate.$row" popup.caffeinate \
     --set "caffeinate.$row" \
       y_offset=0 \
@@ -907,9 +907,15 @@ for row in state since screen toggle; do
       label.padding_left=0 \
       label.padding_right="$CARD_TEXT_PAD" \
       background.drawing=off \
-      click_script="$([[ "$row" == toggle ]] && print -r -- "$PLUGIN_DIR/caffeinate.sh toggle")"
+      click_script="$(case "$row" in
+        toggle) print -r -- "$PLUGIN_DIR/caffeinate.sh toggle" ;;
+        lid)    print -r -- "$PLUGIN_DIR/caffeinate.sh lid" ;;
+      esac)"
 done
 card_button caffeinate.toggle
+# Awake with the lid closed (KEEPAWAKE_LID, see caffeinate.sh): shown by the plugin.
+card_button caffeinate.lid
+sketchybar --set caffeinate.lid drawing=off
 
 # OrbStack, leftmost in the badge pill and only there while the app runs:
 # plugins/orbstack.sh hides it the moment OrbStack quits, and a hidden member
