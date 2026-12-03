@@ -124,6 +124,12 @@ outer.right      = 40
 
 [mode.main.binding]
 
+# These are the defaults. The Kuro app's Shortcuts pane can change them per Mac:
+# it leaves overrides in ~/.config/kuro/keymap, keyed by the default chord, and
+# scripts/kuro-apply.sh remaps or drops the matching line when it builds
+# ~/.aerospace.toml. `cmd-shift-3/4/5` (the macOS screenshots) and `cmd-tab` (the
+# app switcher) are the chords most often handed back there.
+
 # --- Focus (tiling.lua) ---
 cmd-left  = 'focus left'
 cmd-down  = 'focus down'

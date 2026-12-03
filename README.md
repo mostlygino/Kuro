@@ -490,6 +490,7 @@ always what the Mac does.
 |---|---|
 | `~/.config/kuro/settings` | Which badges, what the clock opens, the menu bar opening. `key=value` lines, read (never run) by `colors.sh`, so only known keys of the right shape count. |
 | `~/.config/kuro/aerospace.local.toml` | Your own AeroSpace bindings and modes. `scripts/kuro-apply.sh` (and <kbd>⌥</kbd>&nbsp;<kbd>⌘</kbd>&nbsp;<kbd>C</kbd>) merges them into `~/.aerospace.toml`, checks the result with AeroSpace and rolls back if it is rejected. Plain bindings go into the main mode, tables at the end. |
+| `~/.config/kuro/keymap` | Your changes to Kuro's own shortcuts, from the app's Shortcuts pane: `oldchord = newchord` remaps a binding, `oldchord = off` hands the key back to macOS (screenshots, the app switcher). `scripts/kuro-apply.sh` applies them to `[mode.main.binding]` while building `~/.aerospace.toml`. |
 | `sketchybar/local.sh` | The rest, as shell, never committed; it wins over the settings file. Created from `local.sh.example`: a signing identity so macOS remembers the watchers' permissions, what clicking the app name does, an SSH tunnel row for the Tailscale card. |
 | `sketchybar/colors.sh` | Palette, fonts, pill sizes, the one gap used everywhere, card widths. |
 | `aerospace.toml` | Kuro's keybindings and gaps. Edit your own file above rather than this one, and `git pull` never fights you. |

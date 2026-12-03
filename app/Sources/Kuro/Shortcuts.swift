@@ -1,0 +1,415 @@
+import AppKit
+import SwiftUI
+
+// Kuro's keybindings, read from the repository's aerospace.toml and edited per
+// Mac. The app writes only what changed to ~/.config/kuro/keymap, keyed by each
+// binding's default chord; scripts/kuro-apply.sh remaps or drops the line when
+// it builds ~/.aerospace.toml. The repository stays the source of the defaults.
+
+/// One default binding from [mode.main.binding], in file order.
+struct KuroBinding: Identifiable {
+    let chord: String       // the default chord, e.g. "cmd-shift-4" — its id
+    let command: String     // the AeroSpace command it runs
+    let group: String       // the "# --- Group ---" it sits under
+    var id: String { chord }
+    var label: String { Shortcuts.describe(command) }
+}
+
+enum Shortcuts {
+    // MARK: parsing the config
+
+    /// The bindings in [mode.main.binding], grouped as the file groups them.
+    /// Mirrors docs/make_keys.py's parse(): a `# --- Group ---` starts a group,
+    /// each `chord = command` (single or a multi-line array) is a binding.
+    static func parse(_ text: String) -> [KuroBinding] {
+        guard let body = text.components(separatedBy: "[mode.main.binding]").dropFirst().first else { return [] }
+        let section = body.components(separatedBy: "\n[").first ?? body
+        var result: [KuroBinding] = []
+        var group = ""
+        let lines = section.components(separatedBy: "\n")
+        var i = 0
+        while i < lines.count {
+            let line = lines[i]
+            i += 1
+            if let heading = line.range(of: #"^#\s*---\s*(.+?)(\s*---)?\s*$"#, options: .regularExpression) {
+                let name = String(line[heading]).replacingOccurrences(of: #"^#\s*---\s*"#, with: "", options: .regularExpression)
+                    .replacingOccurrences(of: #"\s*---\s*$"#, with: "", options: .regularExpression)
+                group = name.replacingOccurrences(of: #"\s*\(.*$"#, with: "", options: .regularExpression)
+                    .trimmingCharacters(in: CharacterSet(charactersIn: " -"))
+                continue
+            }
+            guard let m = line.range(of: #"^([a-z0-9-]+)\s*=\s*"#, options: .regularExpression) else { continue }
+            let chord = line[m].replacingOccurrences(of: #"\s*=\s*$"#, with: "", options: .regularExpression)
+                .trimmingCharacters(in: .whitespaces)
+            var value = String(line[m.upperBound...])
+            if value.hasPrefix("[") {
+                while !value.contains("]"), i < lines.count { value += "\n" + lines[i]; i += 1 }
+            }
+            let commands = singleQuoted(value)
+            let command = commands.first(where: { !$0.contains("sketchybar --trigger") }) ?? commands.first ?? ""
+            result.append(KuroBinding(chord: chord, command: command, group: group))
+        }
+        return result
+    }
+
+    /// The single-quoted strings in a value, e.g. a binding's command(s).
+    private static func singleQuoted(_ text: String) -> [String] {
+        var result: [String] = []
+        var current = ""
+        var inside = false
+        for character in text {
+            if character == "'" {
+                if inside { result.append(current); current = "" }
+                inside.toggle()
+            } else if inside {
+                current.append(character)
+            }
+        }
+        return result
+    }
+
+    // MARK: words for a command (a compact port of make_keys.py's DESCRIBE)
+
+    private static let described: [(String, String)] = [
+        (#"^focus (left|right|up|down)$"#, "Focus the window $1"),
+        (#"^swap (left|right|up|down)$"#, "Swap with the window $1"),
+        (#"^join-with (left|right|up|down)$"#, "Stack with the window $1"),
+        (#"^move-workspace-to-monitor (left|right|up|down)$"#, "Move the workspace to the screen $1"),
+        (#"^workspace (\d+)$"#, "Go to workspace $1"),
+        (#"^workspace S$"#, "Go to the scratch workspace"),
+        (#"^exec-and-forget .*agent_space\.sh look F(\d+)$"#, "Look at agent space F$1"),
+        (#"^move-node-to-workspace F(\d+)$"#, "Send the window to agent space F$1"),
+        (#"^move-node-to-workspace --focus-follows-window (\d+)$"#, "Move the window to workspace $1 and follow"),
+        (#"^move-node-to-workspace (\d+)$"#, "Move the window to workspace $1, stay here"),
+        (#"^move-node-to-workspace S$"#, "Send the window to the scratch workspace"),
+        (#"^workspace next$"#, "Next workspace"),
+        (#"^workspace prev$"#, "Previous workspace"),
+        (#"^workspace-back-and-forth$"#, "Back to the last workspace"),
+        (#"^focus dfs-next$"#, "Next window"),
+        (#"^focus dfs-prev$"#, "Previous window"),
+        (#"^focus-monitor next$"#, "Next screen"),
+        (#"^focus-monitor prev$"#, "Previous screen"),
+        (#"^close$"#, "Close the window"),
+        (#"^close-all-windows-but-current.*$"#, "Close every other window"),
+        (#"^layout floating tiling$"#, "Float or tile the window"),
+        (#"^fullscreen$"#, "Fullscreen"),
+        (#"^layout tiles horizontal vertical$"#, "Flip the split"),
+        (#"^resize smart -(\d+)$"#, "Shrink by $1 pt"),
+        (#"^resize smart \+(\d+)$"#, "Grow by $1 pt"),
+        (#"^exec-and-forget .*kuro-apply\.sh.*$"#, "Apply your own bindings and reload"),
+        (#"^exec-and-forget .*tiler\.sh set off$"#, "Layout off: AeroSpace as it is"),
+        (#"^exec-and-forget .*tiler\.sh set side$"#, "Layout: one window left, the rest stacked"),
+        (#"^exec-and-forget .*tiler\.sh set columns$"#, "Layout: columns"),
+        (#"^exec-and-forget .*tiler\.sh set rows$"#, "Layout: rows"),
+        (#"^move-workspace-to-monitor.*$"#, "Move the workspace to another screen"),
+        (#"^exec-and-forget open .*keys\.html$"#, "Open the keybinding reference"),
+    ]
+
+    static func describe(_ command: String) -> String {
+        for (pattern, words) in described {
+            if let m = command.wholeMatch(of: try! Regex(pattern)) {
+                var text = words
+                for (index, group) in m.output.enumerated() where index > 0 {
+                    if let value = group.substring { text = text.replacingOccurrences(of: "$\(index)", with: String(value)) }
+                }
+                return text
+            }
+        }
+        return command   // unknown command: shown as itself, as make_keys.py does
+    }
+
+    // MARK: macOS shortcuts a Kuro chord can clash with
+
+    private static let macShortcuts: [String: String] = [
+        "cmd-shift-3": "Screenshot",
+        "cmd-shift-4": "Screenshot",
+        "cmd-shift-5": "Screenshot",
+        "cmd-shift-6": "Screenshot",
+        "cmd-tab": "App switcher",
+        "cmd-space": "Spotlight",
+        "cmd-h": "Hide app",
+        "cmd-q": "Quit app",
+        "cmd-m": "Minimize",
+    ]
+
+    static func macOSName(for chord: String) -> String? { macShortcuts[chord] }
+
+    /// The one-tap fix: hand every clashing chord back to macOS.
+    static func conflictFixes(for bindings: [KuroBinding]) -> [String: String] {
+        var fixes: [String: String] = [:]
+        for binding in bindings where macShortcuts[binding.chord] != nil { fixes[binding.chord] = "off" }
+        return fixes
+    }
+
+    // MARK: a chord from a keystroke, and keycaps for a chord
+
+    private static let bases: [UInt16: String] = [
+        123: "left", 124: "right", 125: "down", 126: "up",
+        48: "tab", 49: "space", 51: "backspace", 36: "enter",
+        122: "f1", 120: "f2", 99: "f3", 118: "f4", 96: "f5", 97: "f6", 98: "f7",
+        100: "f8", 101: "f9", 109: "f10", 103: "f11", 111: "f12",
+    ]
+
+    /// A chord string for a key event, or nil for a key Kuro can't name. The
+    /// order is fixed (cmd, ctrl, alt, shift) so the same keys always read alike.
+    static func chord(from event: NSEvent) -> String? {
+        guard let base = base(for: event) else { return nil }
+        var parts: [String] = []
+        let flags = event.modifierFlags
+        if flags.contains(.command) { parts.append("cmd") }
+        if flags.contains(.control) { parts.append("ctrl") }
+        if flags.contains(.option) { parts.append("alt") }
+        if flags.contains(.shift) { parts.append("shift") }
+        // A bare letter or digit would fire whenever it is typed, so a modifier
+        // is required for everything but the function keys.
+        let functionKey = base.count > 1 && base.first == "f" && base.dropFirst().allSatisfy(\.isNumber)
+        guard !parts.isEmpty || functionKey else { return nil }
+        parts.append(base)
+        return parts.joined(separator: "-")
+    }
+
+    private static func base(for event: NSEvent) -> String? {
+        if let named = bases[event.keyCode] { return named }
+        guard let character = event.charactersIgnoringModifiers?.lowercased().first else { return nil }
+        switch character {
+        case "-": return "minus"
+        case "=": return "equal"
+        case "/": return "slash"
+        case "a"..."z", "0"..."9": return String(character)
+        default: return nil
+        }
+    }
+
+    private static let glyph: [String: String] = [
+        "cmd": "⌘", "ctrl": "⌃", "alt": "⌥", "shift": "⇧",
+        "left": "←", "right": "→", "up": "↑", "down": "↓", "tab": "⇥",
+        "backspace": "⌫", "enter": "↩", "minus": "−", "equal": "=", "slash": "/", "space": "␣",
+    ]
+
+    /// A chord as keycaps, e.g. cmd-shift-4 -> ⌘⇧4.
+    static func caps(_ chord: String) -> String {
+        chord.split(separator: "-").map { part in
+            let key = String(part)
+            return glyph[key] ?? key.uppercased()
+        }.joined()
+    }
+}
+
+// MARK: - The pane
+
+/// Kuro's own shortcuts, editable, with the free-form additions below.
+struct ShortcutsPane: View {
+    @Bindable var model: KuroModel
+    var body: some View {
+        Text("Kuro's own keyboard shortcuts. Record new keys for one, or hand it back to macOS (the screenshot keys, the app switcher). Your changes live in ~/.config/kuro/keymap, outside the repository, and AeroSpace checks each one before it applies.")
+            .lede()
+        KuroKeysEditor(model: model)
+        Divider().overlay(Kuro.hairline).padding(.vertical, 10)
+        Text("Your own additions")
+            .font(.system(size: 17, weight: .semibold)).foregroundStyle(Kuro.text)
+        KeysPane(model: model)
+    }
+}
+
+/// The list of Kuro's default bindings, each recordable or handed to macOS.
+/// Changes are held until applied, then kuro-apply.sh rebuilds and reloads.
+struct KuroKeysEditor: View {
+    @Bindable var model: KuroModel
+    @State private var bindings: [KuroBinding] = []
+    @State private var overrides: [String: String] = [:]   // chord -> newchord|"off"
+    @State private var saved: [String: String] = [:]
+    @State private var recording: String?
+
+    private var changed: Bool { overrides != saved }
+
+    var body: some View {
+        Group {
+            if bindings.isEmpty {
+                Text("Kuro's aerospace.toml is not in place, so its bindings cannot be read.")
+                    .font(.system(size: 12.5)).foregroundStyle(Kuro.muted)
+            } else {
+                let conflicts = conflicts()
+                VStack(alignment: .leading, spacing: 16) {
+                    ForEach(groups()) { group in
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(group.name.uppercased())
+                                .font(.system(size: 10.5, weight: .semibold)).foregroundStyle(Kuro.faint)
+                                .padding(.bottom, 2)
+                            ForEach(group.items) { row($0, conflicts: conflicts) }
+                        }
+                    }
+                }
+                if !conflicts.isEmpty {
+                    Label("Two actions share \(conflicts.map(Shortcuts.caps).joined(separator: ", ")). Change one before applying.",
+                          systemImage: "exclamationmark.triangle")
+                        .font(.system(size: 12)).foregroundStyle(Kuro.amber).fixedSize(horizontal: false, vertical: true)
+                }
+                controls(conflicts: conflicts)
+            }
+        }
+        .onAppear(perform: load)
+    }
+
+    private func row(_ binding: KuroBinding, conflicts: Set<String>) -> some View {
+        let override = overrides[binding.chord]
+        let isOff = override == "off"
+        let chord = (override != nil && override != "off") ? override! : binding.chord
+        let conflicting = !isOff && conflicts.contains(chord)
+        return HStack(spacing: 10) {
+            VStack(alignment: .leading, spacing: 1) {
+                Text(binding.label).font(.system(size: 12.5)).foregroundStyle(Kuro.text)
+                if let mac = Shortcuts.macOSName(for: binding.chord), !isOff {
+                    Text("macOS: \(mac)").font(.system(size: 10)).foregroundStyle(Kuro.amber)
+                }
+            }
+            Spacer(minLength: 8)
+            if isOff { Text("Left to macOS").font(.system(size: 11)).foregroundStyle(Kuro.muted) }
+            ShortcutRecorder(chord: chord, isOff: isOff, recording: recording == binding.chord, conflicting: conflicting,
+                             onStart: { recording = binding.chord },
+                             onCapture: { set(binding, $0); recording = nil },
+                             onCancel: { recording = nil })
+            Menu {
+                Button("Leave to macOS") { set(binding, "off") }
+                Button("Reset to default") { overrides[binding.chord] = nil }
+                    .disabled(override == nil)
+            } label: {
+                Image(systemName: "ellipsis").font(.system(size: 12)).foregroundStyle(Kuro.muted)
+            }
+            .menuStyle(.borderlessButton).fixedSize().menuIndicator(.hidden)
+        }
+        .padding(.vertical, 2)
+    }
+
+    private func controls(conflicts: Set<String>) -> some View {
+        let fixes = Shortcuts.conflictFixes(for: bindings)
+        let canFix = fixes.contains { overrides[$0.key] != $0.value }
+        return HStack(spacing: 10) {
+            ActionButton(title: "Check", model: model) { await apply(check: true) }
+            ActionButton(title: "Apply", model: model, primary: true) { await apply(check: false) }
+                .disabled(!changed || !conflicts.isEmpty)
+            if changed {
+                Button("Revert") { withAnimation(Kuro.spring) { overrides = saved } }.buttonStyle(PillButtonStyle())
+            }
+            Spacer()
+            if canFix {
+                Button("Give macOS keys back") { withAnimation(Kuro.spring) { for (key, value) in fixes { overrides[key] = value } } }
+                    .buttonStyle(PillButtonStyle())
+            }
+        }
+        .padding(.top, 6)
+    }
+
+    // MARK: state
+
+    private func set(_ binding: KuroBinding, _ value: String) {
+        if value == binding.chord { overrides[binding.chord] = nil } else { overrides[binding.chord] = value }
+    }
+
+    private struct BindingGroup: Identifiable { let name: String; let items: [KuroBinding]; var id: String { name } }
+
+    private func groups() -> [BindingGroup] {
+        var order: [String] = []
+        var map: [String: [KuroBinding]] = [:]
+        for binding in bindings {
+            if map[binding.group] == nil { order.append(binding.group) }
+            map[binding.group, default: []].append(binding)
+        }
+        return order.map { BindingGroup(name: $0, items: map[$0]!) }
+    }
+
+    /// Chords that two or more enabled bindings would share after the overrides.
+    private func conflicts() -> Set<String> {
+        var counts: [String: Int] = [:]
+        for binding in bindings {
+            let override = overrides[binding.chord]
+            if override == "off" { continue }
+            counts[override ?? binding.chord, default: 0] += 1
+        }
+        return Set(counts.filter { $0.value > 1 }.keys)
+    }
+
+    private func load() {
+        let repo = model.repo.flatMap { Places.isRepository($0) ? $0 : nil } ?? Places.findRepository()
+        if let repo, let text = try? String(contentsOf: repo.appendingPathComponent("aerospace.toml"), encoding: .utf8) {
+            bindings = Shortcuts.parse(text)
+        }
+        var loaded: [String: String] = [:]
+        if model.demo == nil, let text = try? String(contentsOf: Places.keymap, encoding: .utf8) {
+            for line in text.split(separator: "\n") where !line.hasPrefix("#") {
+                let parts = line.split(separator: "=", maxSplits: 1)
+                guard parts.count == 2 else { continue }
+                let chord = parts[0].trimmingCharacters(in: .whitespaces)
+                let value = parts[1].trimmingCharacters(in: .whitespaces)
+                if !chord.isEmpty && !value.isEmpty { loaded[chord] = value }
+            }
+        }
+        overrides = loaded; saved = loaded
+    }
+
+    private func keymapText() -> String {
+        let header = "# Written by the Kuro app. kuro-apply.sh remaps or drops these bindings\n"
+            + "# (chord = newchord, or chord = off) when it builds ~/.aerospace.toml.\n"
+        let lines = overrides.keys.sorted().map { "\($0) = \(overrides[$0]!)" }
+        return header + (lines.isEmpty ? "" : lines.joined(separator: "\n") + "\n")
+    }
+
+    /// Writes the overrides, then has AeroSpace check (and with Apply, load) the
+    /// rebuilt config. Check never persists: the file is put back afterwards.
+    private func apply(check: Bool) async {
+        if model.demo == nil {
+            do {
+                try FileManager.default.createDirectory(at: Places.kuro, withIntermediateDirectories: true)
+                let previous = try? String(contentsOf: Places.keymap, encoding: .utf8)
+                try keymapText().write(to: Places.keymap, atomically: true, encoding: .utf8)
+                let ok = await model.applyBindings(check: check)
+                if check || !ok {
+                    if let previous { try? previous.write(to: Places.keymap, atomically: true, encoding: .utf8) }
+                    else { try? FileManager.default.removeItem(at: Places.keymap) }
+                }
+                if !check && ok { saved = overrides }
+            } catch {
+                model.console.note("Could not write \(Places.display(Places.keymap)): \(error.localizedDescription)")
+            }
+        } else {
+            _ = await model.applyBindings(check: check)
+            if !check { saved = overrides }
+        }
+    }
+}
+
+/// A pill that shows a binding's keys and records a new chord when clicked.
+struct ShortcutRecorder: View {
+    let chord: String
+    let isOff: Bool
+    let recording: Bool
+    let conflicting: Bool
+    let onStart: () -> Void
+    let onCapture: (String) -> Void
+    let onCancel: () -> Void
+    @State private var monitor: Any?
+
+    var body: some View {
+        Button(action: { recording ? onCancel() : onStart() }) {
+            Text(recording ? "Press keys…" : (isOff ? "Record" : Shortcuts.caps(chord)))
+                .font(.system(size: 12.5, weight: .medium))
+                .foregroundStyle(recording ? Kuro.accent : (conflicting ? Kuro.amber : Kuro.text))
+                .frame(minWidth: 52)
+        }
+        .buttonStyle(PillButtonStyle())
+        .onChange(of: recording) { _, now in now ? start() : stop() }
+        .onDisappear(perform: stop)
+    }
+
+    private func start() {
+        stop()
+        monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
+            if event.keyCode == 53 { onCancel(); return nil }           // esc cancels
+            if let captured = Shortcuts.chord(from: event) { onCapture(captured) }
+            return nil                                                   // swallow keys while recording
+        }
+    }
+
+    private func stop() {
+        if let monitor { NSEvent.removeMonitor(monitor); self.monitor = nil }
+    }
+}

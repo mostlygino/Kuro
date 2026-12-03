@@ -16,7 +16,7 @@ struct ManagerView: View {
             case .health: "Health"
             case .badges: "Badges"
             case .general: "Menu bar and clock"
-            case .keys: "Your keys"
+            case .keys: "Shortcuts"
             case .updates: "Updates"
             }
         }
@@ -108,7 +108,7 @@ struct ManagerView: View {
         case .health: HealthPane(model: model, rerunSetup: rerunSetup)
         case .badges: BadgesPane(model: model)
         case .general: GeneralPane(model: model)
-        case .keys: KeysPane(model: model)
+        case .keys: ShortcutsPane(model: model)
         case .updates: UpdatesPane(model: model)
         }
     }

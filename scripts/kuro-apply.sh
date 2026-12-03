@@ -13,12 +13,22 @@
 # the main mode, at the `# kuro:local-bindings` line, and its tables go at the
 # end. The result is ~/.config/kuro/aerospace.toml, and ~/.aerospace.toml links
 # to it. A result AeroSpace rejects is rolled back to the last good one.
+#
+# Keybinding changes are a special case of the same problem: a binding already
+# lives once in the repository's [mode.main.binding], so a second line for the
+# same chord would be a duplicate TOML key. Instead the Kuro app leaves per-Mac
+# overrides in ~/.config/kuro/keymap, keyed by the binding's default chord:
+# `oldchord = newchord` remaps it (same action, new keys) and `oldchord = off`
+# drops it so the key falls through to macOS (screenshots, the app switcher).
+# Only [mode.main.binding] lines are touched; the repository stays the one place
+# that defines the defaults, so an update never fights a local choice.
 
 set -u
 REPO="${0:A:h:h}"
 BASE="$REPO/aerospace.toml"
 KURO="${XDG_CONFIG_HOME:-$HOME/.config}/kuro"
 LOCAL="$KURO/aerospace.local.toml"
+KEYMAP="$KURO/keymap"
 OUT="$KURO/aerospace.toml"
 LINK="$HOME/.aerospace.toml"
 AEROSPACE=/opt/homebrew/bin/aerospace
@@ -49,9 +59,48 @@ if [[ -r "$LOCAL" ]]; then
   done < "$LOCAL"
 fi
 
+# The app's keybinding overrides, as chord -> newchord|off. Only well-formed
+# chords are kept, so a stray line never rewrites anything by surprise.
+typeset -A keymap
+if [[ -r "$KEYMAP" ]]; then
+  while IFS= read -r kline || [[ -n "$kline" ]]; do
+    [[ "$kline" == \#* || "$kline" != *=* ]] && continue
+    kchord="${kline%%=*}"; kval="${kline#*=}"
+    kchord="${kchord//[[:space:]]/}"; kval="${kval//[[:space:]]/}"
+    [[ "$kchord" =~ '^[a-z0-9-]+$' ]] || continue
+    [[ "$kval" == off || "$kval" =~ '^[a-z0-9-]+$' ]] && keymap[$kchord]="$kval"
+  done < "$KEYMAP"
+fi
+
 new="$OUT.new.$$"
 {
+  in_main=false
+  skip_array=false
   while IFS= read -r line || [[ -n "$line" ]]; do
+    # Section tracking, so overrides only reach [mode.main.binding].
+    if [[ "$line" == "[mode.main.binding]" ]]; then
+      in_main=true
+    elif [[ "$line" == \[* ]]; then
+      in_main=false
+    fi
+    # Continuation lines of a multi-line array binding we dropped: skip to its ].
+    if [[ "$skip_array" == true ]]; then
+      [[ "$line" == *\]* ]] && skip_array=false
+      continue
+    fi
+    if [[ "$in_main" == true && ${#keymap} -gt 0 ]]; then
+      chord="${line%%[ =]*}"
+      if [[ -n "${keymap[$chord]:-}" ]]; then
+        if [[ "${keymap[$chord]}" == off ]]; then
+          print -r -- "# kuro:left-to-macOS $chord"
+          rest="${line#$chord}"
+          [[ "$rest" == *\[* && "$rest" != *\]* ]] && skip_array=true
+          continue
+        else
+          line="${keymap[$chord]}${line#$chord}"
+        fi
+      fi
+    fi
     print -r -- "$line"
     if [[ "$line" == "$MARKER" && ${#bindings} -gt 0 ]]; then
       print -r -- "# --- From $LOCAL ---"
