@@ -125,6 +125,8 @@ enum Shortcuts {
         "cmd-shift-4": "Screenshot",
         "cmd-shift-5": "Screenshot",
         "cmd-shift-6": "Screenshot",
+        "cmd-ctrl-shift-3": "Screenshot to clipboard",
+        "cmd-ctrl-shift-4": "Screenshot to clipboard",
         "cmd-tab": "App switcher",
         "cmd-space": "Spotlight",
         "cmd-h": "Hide app",
@@ -132,12 +134,45 @@ enum Shortcuts {
         "cmd-m": "Minimize",
     ]
 
-    static func macOSName(for chord: String) -> String? { macShortcuts[chord] }
+    static func macOSName(for chord: String) -> String? { macShortcuts[normalize(chord)] }
+
+    // MARK: comparing and proposing chords
+
+    static let allMods = ["cmd", "ctrl", "alt", "shift"]
+
+    /// A chord with its modifiers in one fixed order, so cmd-shift-alt-4 and
+    /// cmd-alt-shift-4 (the same keys) compare equal. The base key is kept; the
+    /// repository's own spelling is only used as the override key, never compared.
+    static func normalize(_ chord: String) -> String {
+        let parts = chord.split(separator: "-").map(String.init)
+        let mods = allMods.filter { parts.contains($0) }
+        let base = parts.filter { !allMods.contains($0) }
+        return (mods + base).joined(separator: "-")
+    }
+
+    private static func chord(_ mods: [String], _ key: String) -> String {
+        (allMods.filter { mods.contains($0) } + [key]).joined(separator: "-")
+    }
+
+    /// Replacement chords for a binding, best first: the default chord with one
+    /// more modifier, then with two. The caller filters out the taken ones.
+    static func candidates(for chord: String) -> [String] {
+        let parts = chord.split(separator: "-").map(String.init)
+        let mods = parts.filter { allMods.contains($0) }
+        guard let key = parts.last(where: { !allMods.contains($0) }) else { return [] }
+        let missing = allMods.filter { !mods.contains($0) }
+        var result: [String] = []
+        for m in missing { result.append(self.chord(mods + [m], key)) }
+        for i in 0..<missing.count { for j in (i + 1)..<missing.count {
+            result.append(self.chord(mods + [missing[i], missing[j]], key))
+        } }
+        return result
+    }
 
     /// The one-tap fix: hand every clashing chord back to macOS.
     static func conflictFixes(for bindings: [KuroBinding]) -> [String: String] {
         var fixes: [String: String] = [:]
-        for binding in bindings where macShortcuts[binding.chord] != nil { fixes[binding.chord] = "off" }
+        for binding in bindings where macOSName(for: binding.chord) != nil { fixes[binding.chord] = "off" }
         return fixes
     }
 
@@ -201,7 +236,7 @@ enum Shortcuts {
 struct ShortcutsPane: View {
     @Bindable var model: KuroModel
     var body: some View {
-        Text("Kuro's own keyboard shortcuts. Record new keys for one, or hand it back to macOS (the screenshot keys, the app switcher). Your changes live in ~/.config/kuro/keymap, outside the repository, and AeroSpace checks each one before it applies.")
+        Text("Kuro's own keyboard shortcuts. Record new keys for one, pick a suggested free chord from its ••• menu, or hand it back to macOS. Presets hand the macOS keys (screenshots, the app switcher) back in one go, keeping Kuro's actions on free keys if you want. Your changes live in ~/.config/kuro/keymap, outside the repository, and AeroSpace checks each one before it applies.")
             .lede()
         KuroKeysEditor(model: model)
         Divider().overlay(Kuro.hairline).padding(.vertical, 10)
@@ -254,7 +289,7 @@ struct KuroKeysEditor: View {
         let override = overrides[binding.chord]
         let isOff = override == "off"
         let chord = (override != nil && override != "off") ? override! : binding.chord
-        let conflicting = !isOff && conflicts.contains(chord)
+        let conflicting = !isOff && conflicts.contains(Shortcuts.normalize(chord))
         return HStack(spacing: 10) {
             VStack(alignment: .leading, spacing: 1) {
                 Text(binding.label).font(.system(size: 12.5)).foregroundStyle(Kuro.text)
@@ -269,6 +304,14 @@ struct KuroKeysEditor: View {
                              onCapture: { set(binding, $0); recording = nil },
                              onCancel: { recording = nil })
             Menu {
+                let alternatives = freeAlternatives(for: binding)
+                if !alternatives.isEmpty {
+                    Section("Suggestions") {
+                        ForEach(alternatives, id: \.self) { alternative in
+                            Button(Shortcuts.caps(alternative)) { set(binding, alternative) }
+                        }
+                    }
+                }
                 Button("Leave to macOS") { set(binding, "off") }
                 Button("Reset to default") { overrides[binding.chord] = nil }
                     .disabled(override == nil)
@@ -281,9 +324,7 @@ struct KuroKeysEditor: View {
     }
 
     private func controls(conflicts: Set<String>) -> some View {
-        let fixes = Shortcuts.conflictFixes(for: bindings)
-        let canFix = fixes.contains { overrides[$0.key] != $0.value }
-        return HStack(spacing: 10) {
+        HStack(spacing: 10) {
             ActionButton(title: "Check", model: model) { await apply(check: true) }
             ActionButton(title: "Apply", model: model, primary: true) { await apply(check: false) }
                 .disabled(!changed || !conflicts.isEmpty)
@@ -291,10 +332,18 @@ struct KuroKeysEditor: View {
                 Button("Revert") { withAnimation(Kuro.spring) { overrides = saved } }.buttonStyle(PillButtonStyle())
             }
             Spacer()
-            if canFix {
-                Button("Give macOS keys back") { withAnimation(Kuro.spring) { for (key, value) in fixes { overrides[key] = value } } }
-                    .buttonStyle(PillButtonStyle())
+            Menu {
+                Button("Kuro defaults") { withAnimation(Kuro.spring) { overrides = [:] } }.disabled(overrides.isEmpty)
+                Section("Give the macOS keys back") {
+                    Button("Reserve them (screenshots, app switcher)") { giveBack(relocate: false) }
+                    Button("Reserve, move Kuro's actions to free keys") { giveBack(relocate: true) }
+                }
+            } label: {
+                Text("Presets").font(.system(size: 12.5, weight: .medium)).foregroundStyle(Kuro.text)
+                    .padding(.horizontal, 14).frame(height: 28)
+                    .background(Capsule().fill(Kuro.pill)).overlay(Capsule().strokeBorder(Kuro.hairline))
             }
+            .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
         }
         .padding(.top, 6)
     }
@@ -317,15 +366,63 @@ struct KuroKeysEditor: View {
         return order.map { BindingGroup(name: $0, items: map[$0]!) }
     }
 
-    /// Chords that two or more enabled bindings would share after the overrides.
+    /// Normalised chords that two or more enabled bindings would share.
     private func conflicts() -> Set<String> {
         var counts: [String: Int] = [:]
         for binding in bindings {
             let override = overrides[binding.chord]
             if override == "off" { continue }
-            counts[override ?? binding.chord, default: 0] += 1
+            counts[Shortcuts.normalize(override ?? binding.chord), default: 0] += 1
         }
         return Set(counts.filter { $0.value > 1 }.keys)
+    }
+
+    /// The normalised chords every enabled binding uses, bar one being moved.
+    private func usedChords(excluding chord: String?) -> Set<String> {
+        var used: Set<String> = []
+        for binding in bindings where binding.chord != chord {
+            let override = overrides[binding.chord]
+            if override == "off" { continue }
+            used.insert(Shortcuts.normalize(override ?? binding.chord))
+        }
+        return used
+    }
+
+    /// Free, non-macOS replacement chords for a binding, best first.
+    private func freeAlternatives(for binding: KuroBinding, limit: Int = 3) -> [String] {
+        let used = usedChords(excluding: binding.chord)
+        return Array(Shortcuts.candidates(for: binding.chord)
+            .filter { !used.contains(Shortcuts.normalize($0)) && Shortcuts.macOSName(for: $0) == nil }
+            .prefix(limit))
+    }
+
+    /// Reserve every macOS-clashing chord. With relocate, move each Kuro action
+    /// to a free chord instead of dropping it; where none is free, drop it.
+    private func giveBack(relocate: Bool) {
+        var next = overrides
+        func used() -> Set<String> {
+            var set: Set<String> = []
+            for binding in bindings {
+                let override = next[binding.chord]
+                if override == "off" { continue }
+                set.insert(Shortcuts.normalize(override ?? binding.chord))
+            }
+            return set
+        }
+        for binding in bindings where Shortcuts.macOSName(for: binding.chord) != nil {
+            if relocate {
+                let taken = used().subtracting([Shortcuts.normalize(binding.chord)])
+                if let free = Shortcuts.candidates(for: binding.chord)
+                    .first(where: { !taken.contains(Shortcuts.normalize($0)) && Shortcuts.macOSName(for: $0) == nil }) {
+                    next[binding.chord] = free
+                } else {
+                    next[binding.chord] = "off"
+                }
+            } else {
+                next[binding.chord] = "off"
+            }
+        }
+        withAnimation(Kuro.spring) { overrides = next }
     }
 
     private func load() {
