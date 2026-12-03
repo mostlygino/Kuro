@@ -264,22 +264,27 @@ struct KuroKeysEditor: View {
                     .font(.system(size: 12.5)).foregroundStyle(Kuro.muted)
             } else {
                 let conflicts = conflicts()
-                VStack(alignment: .leading, spacing: 16) {
-                    ForEach(groups()) { group in
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(group.name.uppercased())
-                                .font(.system(size: 10.5, weight: .semibold)).foregroundStyle(Kuro.faint)
-                                .padding(.bottom, 2)
-                            ForEach(group.items) { row($0, conflicts: conflicts) }
+                VStack(alignment: .leading, spacing: 20) {
+                    presets()
+                    if !conflicts.isEmpty {
+                        Label("Two actions share \(conflicts.map(Shortcuts.caps).joined(separator: ", ")). Change one before applying.",
+                              systemImage: "exclamationmark.triangle")
+                            .font(.system(size: 12)).foregroundStyle(Kuro.amber).fixedSize(horizontal: false, vertical: true)
+                    }
+                    controls(conflicts: conflicts)
+                    VStack(alignment: .leading, spacing: 16) {
+                        Text("Every shortcut")
+                            .font(.system(size: 15, weight: .semibold)).foregroundStyle(Kuro.text)
+                        ForEach(groups()) { group in
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(group.name.uppercased())
+                                    .font(.system(size: 10.5, weight: .semibold)).foregroundStyle(Kuro.faint)
+                                    .padding(.bottom, 2)
+                                ForEach(group.items) { row($0, conflicts: conflicts) }
+                            }
                         }
                     }
                 }
-                if !conflicts.isEmpty {
-                    Label("Two actions share \(conflicts.map(Shortcuts.caps).joined(separator: ", ")). Change one before applying.",
-                          systemImage: "exclamationmark.triangle")
-                        .font(.system(size: 12)).foregroundStyle(Kuro.amber).fixedSize(horizontal: false, vertical: true)
-                }
-                controls(conflicts: conflicts)
             }
         }
         .onAppear(perform: load)
@@ -323,6 +328,51 @@ struct KuroKeysEditor: View {
         .padding(.vertical, 2)
     }
 
+    /// The prominent starting points, above the full list.
+    private func presets() -> some View {
+        let conflicting = Shortcuts.conflictFixes(for: bindings).keys.map(Shortcuts.caps).sorted().joined(separator: " ")
+        return VStack(alignment: .leading, spacing: 10) {
+            VStack(alignment: .leading, spacing: 3) {
+                Text("Presets").font(.system(size: 15, weight: .semibold)).foregroundStyle(Kuro.text)
+                Text("A starting point, so you need not change each shortcut by hand. Pick one, tweak any row below, then press Apply. The keys that clash with macOS here are \(conflicting.isEmpty ? "none" : conflicting).")
+                    .font(.system(size: 12)).foregroundStyle(Kuro.muted).fixedSize(horizontal: false, vertical: true)
+            }
+            presetCard("Give the macOS keys back",
+                       "Hands the screenshot keys and the app switcher to macOS. Kuro's own action on each (move a window to a space, next space) is dropped.") {
+                giveBack(relocate: false)
+            }
+            presetCard("Give them back, keep Kuro's actions",
+                       "The same, but moves each Kuro action to a free combination instead of dropping it, so you keep screenshots and the app switcher without losing anything.") {
+                giveBack(relocate: true)
+            }
+            presetCard("Back to Kuro's defaults", "Clears every change you made here.", disabled: overrides.isEmpty) {
+                overrides = [:]
+            }
+        }
+    }
+
+    private func presetCard(_ title: String, _ detail: String, disabled: Bool = false, _ action: @escaping () -> Void) -> some View {
+        Button { withAnimation(Kuro.spring) { action() } } label: {
+            HStack(spacing: 10) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(title).font(.system(size: 13, weight: .semibold)).foregroundStyle(Kuro.text)
+                    Text(detail).font(.system(size: 11.5)).foregroundStyle(Kuro.muted)
+                        .fixedSize(horizontal: false, vertical: true).multilineTextAlignment(.leading)
+                }
+                Spacer(minLength: 10)
+                Image(systemName: "arrow.right").font(.system(size: 11, weight: .semibold)).foregroundStyle(Kuro.muted)
+            }
+            .padding(.vertical, 9).padding(.horizontal, 12)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(RoundedRectangle(cornerRadius: 10).fill(Kuro.pill))
+            .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(Kuro.hairline))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(disabled)
+        .opacity(disabled ? 0.45 : 1)
+    }
+
     private func controls(conflicts: Set<String>) -> some View {
         HStack(spacing: 10) {
             ActionButton(title: "Check", model: model) { await apply(check: true) }
@@ -331,19 +381,6 @@ struct KuroKeysEditor: View {
             if changed {
                 Button("Revert") { withAnimation(Kuro.spring) { overrides = saved } }.buttonStyle(PillButtonStyle())
             }
-            Spacer()
-            Menu {
-                Button("Kuro defaults") { withAnimation(Kuro.spring) { overrides = [:] } }.disabled(overrides.isEmpty)
-                Section("Give the macOS keys back") {
-                    Button("Reserve them (screenshots, app switcher)") { giveBack(relocate: false) }
-                    Button("Reserve, move Kuro's actions to free keys") { giveBack(relocate: true) }
-                }
-            } label: {
-                Text("Presets").font(.system(size: 12.5, weight: .medium)).foregroundStyle(Kuro.text)
-                    .padding(.horizontal, 14).frame(height: 28)
-                    .background(Capsule().fill(Kuro.pill)).overlay(Capsule().strokeBorder(Kuro.hairline))
-            }
-            .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
         }
         .padding(.top, 6)
     }
