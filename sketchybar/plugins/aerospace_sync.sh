@@ -117,8 +117,11 @@ KNOWN_FILE="${XDG_CACHE_HOME:-$HOME/.cache}/sketchybar/aerospace-workspaces"
 # crashing my displays" was.
 SCREENS_FILE="${XDG_CACHE_HOME:-$HOME/.cache}/sketchybar/aerospace-screens"
 
+source "${0:A:h}/screen_split.sh"
+source "${0:A:h}/display_map.sh"
+
 place_workspaces() {
-  local monitors main others=() order=() line id is_main n base extra ws=1 i k size
+  local monitors main others=() order=() line id is_main n i
   monitors=$("$AEROSPACE" list-monitors --format '%{monitor-id}|%{monitor-is-main}|%{monitor-name}' 2>/dev/null)
   [[ -n "$monitors" ]] || return
   for line in "${(@f)monitors}"; do
@@ -130,11 +133,7 @@ place_workspaces() {
   n=${#order}
   (( n > 1 )) || return
   local -A target
-  base=$(( 10 / n )) extra=$(( 10 % n ))
-  for (( i = 1; i <= n; i++ )); do
-    size=$(( base + (i <= extra ? 1 : 0) ))
-    for (( k = 0; k < size; k++ )); do target[$ws]="${order[$i]}"; (( ws++ )); done
-  done
+  for line in "${(@f)$(screen_split "${order[@]}")}"; do target[${line%% *}]=${line##* }; done
 
   local listing known=" " current=" " name monitor rest visible
   listing=$("$AEROSPACE" list-workspaces --all --format '%{workspace}|%{monitor-id}|%{workspace-is-visible}' 2>/dev/null)
@@ -147,6 +146,11 @@ place_workspaces() {
     [[ -r "$SCREENS_FILE" && "$(<"$SCREENS_FILE")" == "$screens" ]] || everything=true
   fi
   [[ "$everything" == true ]] && print -r -- "$screens" > "$SCREENS_FILE"
+  # AeroSpace's own force-assignment follows the screens too (kuro-apply.sh
+  # writes it for these, screen_split.sh): left at the two-screen default, a
+  # third screen was refused every number of its own. Before anything moves,
+  # so the moves below are ones AeroSpace accepts; unchanged, it does nothing.
+  [[ "$everything" == true ]] && "${${CONFIG_DIR:-$HOME/.config/sketchybar}:A:h}/scripts/kuro-apply.sh" >/dev/null 2>&1
   for line in "${(@f)listing}"; do
     name="${line%%|*}" rest="${line#*|}"
     monitor="${rest%%|*}" visible="${rest##*|}"
@@ -236,7 +240,7 @@ place_workspaces() {
 }
 
 update_workspaces() {
-  local listing occupied sid display visible label_color fill_color gap args=()
+  local listing occupied sid rest display visible label_color fill_color gap args=()
   listing=$("$AEROSPACE" list-workspaces --all \
     --format '%{workspace}|%{monitor-appkit-nsscreen-screens-id}|%{workspace-is-visible}' 2>/dev/null)
   [[ -n "$listing" ]] || return
@@ -244,10 +248,13 @@ update_workspaces() {
   occupied=" ${(f)$("$AEROSPACE" list-workspaces --monitor all --empty no 2>/dev/null)} "
   occupied="${occupied//$'\n'/ }"
 
-  local -A known
+  # AeroSpace says which AppKit screen; the chip needs SketchyBar's number for
+  # it, which is not the same one with three screens (display_map.sh).
+  local -A known dmap
+  for line in "${(@f)$(display_map)}"; do dmap[${line%% *}]=${line##* }; done
   for line in "${(@f)listing}"; do
-    sid="${line%%|*}"
-    known[$sid]="${line#*|}"
+    sid="${line%%|*}" rest="${line#*|}"
+    known[$sid]="${dmap[${rest%%|*}]:-${rest%%|*}}|${rest#*|}"
   done
 
   local was=" " now=" "

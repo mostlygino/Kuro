@@ -21,6 +21,13 @@
 # [gaps] values by the difference from their defaults. The per-monitor top gap
 # and its fixed bar/notch offset ride along with the outer value and are never
 # rewritten by hand, so the one place that defines the gaps stays the base file.
+#
+# The workspace-to-monitor-force-assignment is written for the screens connected
+# now, the same split the bar uses (sketchybar/plugins/screen_split.sh), each
+# number pinned to its screen's id with 'main' as the fallback. The base file's
+# own section is only the default for when AeroSpace is not running to ask.
+# The bar runs this again whenever the set of screens changes; a result the
+# same as what is there is left alone, without a reload.
 
 set -u
 REPO="${0:A:h:h}"
@@ -76,6 +83,26 @@ outer_delta=0 inner_delta=0
 # it only ever grows: shrinking it with outer would slide windows under the bar.
 top_delta=$(( outer_delta > 0 ? outer_delta : 0 ))
 
+# The force-assignment for the screens connected now: "N = [id, 'main']" lines,
+# or nothing when AeroSpace cannot be asked (the base section then stays).
+# Screen ids are AeroSpace's monitor-id, which counts left to right like the
+# numbers this section takes.
+force_lines=()
+if pgrep -xq AeroSpace; then
+  source "$REPO/sketchybar/plugins/screen_split.sh"
+  main="" others=()
+  for monitor in "${(@f)$("$AEROSPACE" list-monitors --format '%{monitor-id}|%{monitor-is-main}' 2>/dev/null)}"; do
+    [[ "${monitor%%|*}" == <-> ]] || continue
+    if [[ "${monitor##*|}" == true ]]; then main="${monitor%%|*}"; else others+=("${monitor%%|*}"); fi
+  done
+  if [[ -n "$main" ]]; then
+    for pair in "${(@f)$(screen_split "$main" "${(@on)others}")}"; do
+      if [[ "${pair##* }" == "$main" ]]; then force_lines+=("${pair%% *} = 'main'")
+      else force_lines+=("${pair%% *} = [${pair##* }, 'main']"); fi
+    done
+  fi
+fi
+
 bindings=() tables=()
 if [[ -r "$LOCAL" ]]; then
   in_tables=false
@@ -87,8 +114,13 @@ fi
 
 new="$OUT.new.$$"
 {
-  in_gaps=false
+  in_gaps=false in_force=false
   while IFS= read -r line || [[ -n "$line" ]]; do
+    # The base file's force-assignment lines give way to the live screens' ones.
+    if [[ "$in_force" == true ]]; then
+      [[ "$line" == <->\ =* ]] && continue
+      in_force=false
+    fi
     # Inside [gaps], shift the outer and inner lines by the app's amounts.
     if [[ "$line" == "[gaps]" ]]; then
       in_gaps=true
@@ -103,6 +135,10 @@ new="$OUT.new.$$"
       esac
     fi
     print -r -- "$line"
+    if [[ "$line" == "[workspace-to-monitor-force-assignment]" && ${#force_lines} -gt 0 ]]; then
+      in_force=true
+      print -rl -- "${force_lines[@]}"
+    fi
     if [[ "$line" == "$MARKER" && ${#bindings} -gt 0 ]]; then
       print -r -- "# --- From $LOCAL ---"
       print -rl -- "${bindings[@]}"
@@ -120,6 +156,14 @@ new="$OUT.new.$$"
 if [[ ! -L "$LINK" || "$(readlink "$LINK")" != "$OUT" ]]; then
   [[ -e "$LINK" && ! -L "$LINK" ]] && mv "$LINK" "$LINK.backup-$(date +%Y%m%d-%H%M%S)"
   ln -sfn "$OUT" "$LINK"
+fi
+
+# Nothing new: no reload. The bar asks after every screen change, and a reload
+# for a config that did not change is a needless jolt to AeroSpace.
+if [[ -e "$OUT" ]] && /usr/bin/cmp -s "$new" "$OUT"; then
+  rm -f "$new"
+  say "$([[ "$mode" == check ]] && print fine || print unchanged)"
+  exit 0
 fi
 
 previous=""

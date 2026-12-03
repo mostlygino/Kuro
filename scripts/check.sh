@@ -33,6 +33,7 @@ python3 -I sketchybar/plugins/claude_accounts.py --self-test || fail "claude_acc
 python3 -I sketchybar/plugins/agents.py --self-test || fail "agents.py --self-test"
 zsh sketchybar/plugins/badge_chain.sh --self-test || fail "badge_chain.sh --self-test"
 zsh sketchybar/plugins/caffeinate.sh --self-test || fail "caffeinate.sh --self-test"
+zsh sketchybar/plugins/screen_split.sh --self-test || fail "screen_split.sh --self-test"
 
 step "Swift helpers compile"
 for f in $ASSETS/*.swift; do
@@ -52,6 +53,7 @@ scripts/build-app.sh >"$tmp/app.log" 2>&1 || { fail "scripts/build-app.sh"; grep
 step "self-tests"
 [[ -x "$tmp/topguard" ]] && { "$tmp/topguard" --self-test >/dev/null || fail "topguard --self-test"; }
 [[ -x "$tmp/tiler" ]] && { "$tmp/tiler" --self-test >/dev/null || fail "tiler --self-test"; }
+[[ -x "$tmp/screenmap" ]] && { "$tmp/screenmap" --self-test || fail "screenmap --self-test"; }
 [[ -x "$tmp/mediawatch" ]] && { "$tmp/mediawatch" --self-test >/dev/null 2>&1 || fail "mediawatch --self-test"; }
 
 (( failures == 0 )) && print -r -- "check: all passed" || { print -r -- "check: $failures failed"; exit 1; }

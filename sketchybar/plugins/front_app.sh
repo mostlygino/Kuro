@@ -5,11 +5,14 @@ source "$CONFIG_DIR/colors.sh"
 AEROSPACE=/opt/homebrew/bin/aerospace
 
 # $1 is a SketchyBar display id. AeroSpace monitor ids are a different
-# namespace, so resolve one to the other through the AppKit NSScreen id.
+# namespace, so resolve one to the other through the AppKit NSScreen id, which
+# is SketchyBar's number only by luck (display_map.sh).
 display_id="$1"
+source "${0:A:h}/display_map.sh"
+appkit_id=$(appkit_of_display "$display_id")
 monitor_id=$(
   "$AEROSPACE" list-monitors --format '%{monitor-id}|%{monitor-appkit-nsscreen-screens-id}' 2>/dev/null |
-    /usr/bin/awk -F'|' -v display="$display_id" '$2 == display { print $1; exit }'
+    /usr/bin/awk -F'|' -v appkit="$appkit_id" '$2 == appkit { print $1; exit }'
 )
 
 if [[ -z "$monitor_id" ]]; then

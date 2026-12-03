@@ -86,8 +86,11 @@ outer.right      = 40
 # this only the bar placed them (aerospace_sync.sh, place_workspaces), after
 # the fact, and it never moves one that is on screen, so a new 6-10 stayed on
 # the main screen until you left it. With one screen, 6-10 fall back to main.
-# ponytail: fixed for one or two screens; with three the bar's 1-4/5-7/8-10
-# split is fought by this, make it per-monitor-name if a third comes back.
+# This section is only the default for one or two screens: scripts/kuro-apply.sh
+# writes it for the screens connected now (three: 1-4, 5-7, 8-10, as the bar
+# shares them, sketchybar/plugins/screen_split.sh), and the bar runs it again
+# when the screens change. 'secondary' alone matched nothing with three, and
+# the other two screens were refused every number of their own.
 [workspace-to-monitor-force-assignment]
 1 = 'main'
 2 = 'main'
