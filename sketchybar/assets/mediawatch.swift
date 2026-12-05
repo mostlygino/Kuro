@@ -235,6 +235,12 @@ enum MediaSource: Equatable {
     case browser
     // A meeting or call client holding the Now Playing session.
     case call
+    // Spotify's DJ talking between songs, in the app or on the web: its own
+    // icon, green headphones, so the voice reads as the DJ and not as a song or
+    // an episode. Until 2026-12-05 the DJ took the whole pill over as a wide
+    // waveform; the icon sits in the slot like every other source and hands
+    // over to the next song with the ordinary track swap.
+    case dj
     // A browser tab on a service mediaservice.swift has recognised: Netflix,
     // Twitch, Disney+ and the rest, each with a mark of its own. A music site
     // that sends a cover is `.music` instead, so it spins (classifySource).
@@ -402,10 +408,49 @@ func isSpotifyDJ(_ payload: [String: Any]) -> Bool {
     // What is left still only matches the DJ. A real track carries a duration,
     // so `duration == 0` alone rules out Spotify's whole catalogue, and the
     // artist and album have to be exactly "DJ X" and "DJ" on top of that.
-    return normalized("bundleIdentifier") == "com.spotify.client"
-        && normalized("artist") == "dj x"
-        && normalized("album") == "dj"
-        && duration == 0
+    if normalized("bundleIdentifier") == "com.spotify.client" {
+        return normalized("artist") == "dj x"
+            && normalized("album") == "dj"
+            && duration == 0
+    }
+    return isSpotifyWebDJ(payload)
+}
+
+// Spotify's DJ on the web (open.spotify.com) is a different payload altogether.
+// The player sets no media metadata while the DJ talks, so the browser falls
+// back to the page's own title, "Spotify - Web Player: Listen to Music,
+// Podcasts, and Audiobooks Online", with no artist and no album, in clips of
+// five to ten seconds between songs. Measured 2026-12-05 in Dia. Without this
+// the pill read that page title as a song for every DJ line.
+//
+// The page title opens with "Spotify" followed by a dash in every language
+// Spotify ships, and a real track or episode always carries an artist or an
+// album, so the fingerprint is that, the browser, and the length: a DJ line is
+// seconds long or has no length yet, which keeps out any other page that plays
+// something under a "Spotify - " title without metadata.
+func isSpotifyWebDJ(_ payload: [String: Any]) -> Bool {
+    func field(_ key: String) -> String {
+        (payload[key] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+    let bundleID = field("bundleIdentifier").lowercased()
+    let title = field("title").lowercased()
+    guard browserBundleIDs.contains(bundleID), field("artist").isEmpty, field("album").isEmpty else { return false }
+    let duration = (payload["duration"] as? Double) ?? (payload["duration"] as? NSNumber)?.doubleValue ?? 0
+    guard duration < 60 else { return false }
+    return title.hasPrefix("spotify - ") || title.hasPrefix("spotify \u{2013} ") || title.hasPrefix("spotify \u{2014} ")
+}
+
+// An episode on Spotify's web player looks like a song: title, the host as
+// artist, the show as album, square art. Its length is the one tell the payload
+// carries (a measured episode ran 4058 s; songs are minutes).
+// ponytail: duration only, so a 20-minute mix spins as a podcast and a short
+// episode spins as music; the URI probe the desktop app gets would need Dia's
+// --enable-applescript-javascript, which is not worth what it opens up.
+let webEpisodeMinimumDuration: Double = 20 * 60
+
+func looksLikeWebEpisode(_ payload: [String: Any]) -> Bool {
+    let duration = (payload["duration"] as? Double) ?? (payload["duration"] as? NSNumber)?.doubleValue ?? 0
+    return duration >= webEpisodeMinimumDuration
 }
 
 // Every piece of mutable state below is read and written from this one queue,
@@ -855,7 +900,7 @@ func labelBudget(for source: MediaSource) -> Int {
     // A show name is short by nature, so this is a guard against a pathological
     // one rather than a working limit.
     case .podcast: return min(labelMaxChars, videoLabelMaxChars)
-    case .video, .youtube, .browser, .call, .service, .videoApp: return min(labelMaxChars, videoLabelMaxChars)
+    case .video, .youtube, .browser, .call, .dj, .service, .videoApp: return min(labelMaxChars, videoLabelMaxChars)
     case .silence: return labelMaxChars
     }
 }
@@ -1251,9 +1296,10 @@ func discCacheKey(artworkHash: String, source: MediaSource) -> String {
     case .youtube: return cachePrefix + "icon-v4-youtube"
     case .browser: return cachePrefix + "icon-v4-browser"
     case .call: return cachePrefix + "icon-v4-call"
-    case .service(let service): return cachePrefix + "mark-v2-" + service.rawValue
+    case .dj: return cachePrefix + "mark-v2-dj"
+    case .service(let service): return cachePrefix + "mark-v3-" + service.rawValue
     case .videoApp(let bundleID): return cachePrefix + "app-v1-" + bundleID
-    case .silence: return cachePrefix + "silence-v6" + (silenceService.map { "-" + $0.rawValue } ?? "")
+    case .silence: return cachePrefix + "silence-v8" + (silenceService.map { "-" + $0.rawValue } ?? "")
     }
 }
 
@@ -1611,7 +1657,8 @@ func slotIcon(for source: MediaSource) -> SlotIcon? {
         ], motion: .wave)
     case .service(let service):
         return symbolMark(for: service)
-    case .music, .podcast, .video, .videoApp, .silence:
+    // The DJ is drawn by drawDJMark: headphones and arcs, not a breathing symbol.
+    case .music, .podcast, .video, .videoApp, .silence, .dj:
         return nil
     }
 }
@@ -1734,13 +1781,25 @@ func renderIconFrames(_ icon: SlotIcon, key: String) throws -> [URL] {
 func renderDiscFrames(image: CGImage?, key: String, source: MediaSource) throws -> [URL] {
     if let icon = slotIcon(for: source) { return try renderIconFrames(icon, key: key) }
     switch source {
+    // The silence is one still frame: nothing playing, nothing moving
+    // (2026-12-05; it glowed once every eight seconds before). One frame also
+    // means no timer at all, see startSpin.
     case .silence:
-        if let service = silenceService { return try renderDiscFrames(image: nil, key: key, source: .service(service)) }
-        return try renderMarkFrames(key: key) { drawSilenceMark(into: $0, size: $1, phase: $2) }
+        if silenceService == .spotifyWeb {
+            return try renderMarkFrames(key: key, count: 1) {
+                drawSilenceMark(into: $0, size: $1, phase: $2, top: spotifyGreenLight, bottom: spotifyGreen)
+            }
+        }
+        if let service = silenceService {
+            return Array(try renderDiscFrames(image: nil, key: key, source: .service(service)).prefix(1))
+        }
+        return try renderMarkFrames(key: key, count: 1) { drawSilenceMark(into: $0, size: $1, phase: $2) }
     case .music: return try renderFrames(image: image, key: key)
     case .podcast: return try renderDiscWaveFrames(key: key)
     case .service(.tidal):
         return try renderMarkFrames(key: key) { drawTidalMark(into: $0, size: $1, phase: $2) }
+    case .service(.spotifyWeb):
+        return try renderMarkFrames(key: key) { drawSpotifyMark(into: $0, size: $1, phase: $2) }
     case .service(let service):
         if let mark = glyphMark(for: service) {
             return try renderMarkFrames(key: key) { drawGlyphMark(mark, into: $0, size: $1, phase: $2) }
@@ -1755,6 +1814,8 @@ func renderDiscFrames(image: CGImage?, key: String, source: MediaSource) throws 
             return try renderMarkFrames(key: key) { drawAppIcon(icon, into: $0, size: $1, phase: $2) }
         }
         return try renderRecordDotFrames(key: key)
+    case .dj:
+        return try renderMarkFrames(key: key) { drawDJMark(into: $0, size: $1, phase: $2, color: spotifyGreen) }
     case .video, .youtube, .browser, .call: return try renderRecordDotFrames(key: key)
     }
 }
@@ -1774,10 +1835,14 @@ func renderDiscFrames(image: CGImage?, key: String, source: MediaSource) throws 
 let silenceInterval: TimeInterval = 8.0 / TimeInterval(slotIconFrameCount)
 let silenceNoteTop = CGColor(srgbRed: 0xff / 255, green: 0x8f / 255, blue: 0xa3 / 255, alpha: 1)
 let silenceNoteBottom = CGColor(srgbRed: 0xfa / 255, green: 0x3c / 255, blue: 0x5c / 255, alpha: 1)
-func drawSilenceMark(into ctx: CGContext, size: Int, phase: CGFloat) {
+// Spotify's green, for the DJ's headphones and the silence when MUSIC_URL is
+// Spotify on the web: the note goes from a lighter green to the brand's own.
+let spotifyGreen = CGColor(srgbRed: 0x1e / 255, green: 0xd7 / 255, blue: 0x60 / 255, alpha: 1)
+let spotifyGreenLight = CGColor(srgbRed: 0x6c / 255, green: 0xe8 / 255, blue: 0x98 / 255, alpha: 1)
+func drawSilenceMark(into ctx: CGContext, size: Int, phase: CGFloat,
+                     top: CGColor = silenceNoteTop, bottom: CGColor = silenceNoteBottom) {
     let canvas = CGFloat(size)
     ctx.clear(CGRect(x: 0, y: 0, width: canvas, height: canvas))
-    let glow = (1 - cos(phase * 2 * .pi)) / 2
     let config = NSImage.SymbolConfiguration(pointSize: canvas * 0.62, weight: .semibold)
         .applying(NSImage.SymbolConfiguration(paletteColors: [.white]))
     guard let note = NSImage(systemSymbolName: "music.note", accessibilityDescription: nil)?
@@ -1790,13 +1855,13 @@ func drawSilenceMark(into ctx: CGContext, size: Int, phase: CGFloat) {
     NSGraphicsContext.current = NSGraphicsContext(cgContext: ctx, flipped: false)
     note.draw(in: NSRect(x: (canvas - drawn.width) / 2, y: (canvas - drawn.height) / 2,
                          width: drawn.width, height: drawn.height),
-              from: .zero, operation: .sourceOver, fraction: 0.88 + 0.12 * glow)
+              from: .zero, operation: .sourceOver, fraction: 1)
     NSGraphicsContext.restoreGraphicsState()
     // The gradient only where the glyph is, keeping its alpha and its edges.
     ctx.saveGState()
     ctx.setBlendMode(.sourceIn)
     if let fill = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(),
-                             colors: [silenceNoteTop, silenceNoteBottom] as CFArray, locations: [0, 1]) {
+                             colors: [top, bottom] as CFArray, locations: [0, 1]) {
         ctx.drawLinearGradient(fill, start: CGPoint(x: 0, y: (canvas + drawn.height) / 2),
                                end: CGPoint(x: 0, y: (canvas - drawn.height) / 2), options: [])
     }
@@ -2201,6 +2266,44 @@ var playerPresence: CGFloat = 1
 // there.
 var playerDrawn = false
 
+// An update media-control could not turn into JSON (see startStream).
+func isUnreadableUpdate(_ stderr: String) -> Bool {
+    stderr.contains("Invalid JSON value type")
+}
+
+// Something is playing that cannot be read: an empty update's countdown to rest
+// is called off, and when Spotify on the web is what was playing, the DJ is
+// what is talking. Measured 2026-12-05: the DJ's lines all arrive unreadable,
+// for as long as it talks, and the one readable "Spotify - Web Player" update
+// only comes in the same second as the next song, so going by that alone the
+// headphones flashed for half a second at the wrong moment.
+// ponytail: an unreadable update straight after a Spotify web item is taken to
+// be the DJ; a live stream started right after Spotify would be called DJ too
+// until its first readable update.
+func holdThroughUnreadableUpdate() {
+    if gapTimer != nil {
+        cancelGapHide()
+        tracePause("unreadable update: holding the pill")
+    }
+    if let dj = djFromUnreadableUpdate(after: lastApplied) {
+        tracePause("unreadable update after Spotify on the web: the DJ")
+        scheduleApply(dj, artwork: nil)
+    }
+}
+
+// The DJ state an unreadable update stands for, or nil: only right after a
+// playing item from a browser whose music site is Spotify, and not when the
+// DJ is already up.
+func djFromUnreadableUpdate(after shown: NowPlaying?) -> NowPlaying? {
+    guard let shown, shown.source != .dj, shown.source != .silence,
+          browserBundleIDs.contains(shown.bundleID),
+          lastMusicService(for: shown.bundleID) == .spotifyWeb
+    else { return nil }
+    return NowPlaying(title: "DJ", artist: "", playing: true,
+                      artworkKey: discCacheKey(artworkHash: "", source: .dj),
+                      displayMode: .track, source: .dj, bundleID: shown.bundleID)
+}
+
 func cancelGapHide() {
     gapTimer?.cancel()
     gapTimer = nil
@@ -2238,7 +2341,14 @@ var playbackToggling = false
 func cancelTransition() {
     stopTween()
     pendingTrack = nil
+    discScaleOwnedByTween = false
 }
+
+// While a track swap is sizing the disc, the swap owns background.image.scale
+// and the spin only turns the picture: one writer per property, so the cover
+// keeps turning through a track change instead of stopping and starting again
+// (2026-12-05; it was parked for the whole swap before).
+var discScaleOwnedByTween = false
 
 // Fixed precision keeps a tween from emitting 0.6499999999999999 and keeps
 // consecutive steps comparable when deciding whether a value actually moved.
@@ -2282,14 +2392,6 @@ enum TweenCurve {
     }
 }
 
-// A damped spring from 0 to 1, about 6% past the target before it settles, and
-// settled by the end: the shape of a system spring rather than of a curve. Used
-// for the new cover landing, which is the one thing in a track change that
-// should feel like it arrived rather than faded in.
-func springProgress(_ t: CGFloat) -> CGFloat {
-    let c = min(1, max(0, t))
-    return c >= 1 ? 1 : 1 - exp(-6.5 * c) * cos(2.4 * .pi * c)
-}
 
 // Progress is derived from the clock rather than counted in ticks, so a step the
 // queue was too busy to run shortens the tween instead of stretching it.
@@ -2550,8 +2652,8 @@ func syncTransportGlyph(playing: Bool) {
 var swapMovesText = true
 
 func leaveTrack(_ previous: NowPlaying) {
-    // Both the spin and the swap write the disc's scale.
-    stopSpin()
+    // The swap writes the disc's scale from here on; the spin keeps turning it.
+    discScaleOwnedByTween = true
     let movesText = swapMovesText
     runTween(
         curve: .leaving, duration: trackLeaveDuration,
@@ -2663,7 +2765,7 @@ func discShapeArgs(_ source: MediaSource) -> [String] {
         return ["width=\(discItemWidth)", "background.image.corner_radius=0"]
     // The dot is a small mark on a transparent canvas, so there is no edge for a
     // radius to round. Rounding here would clip the canvas, not the dot.
-    case .video, .youtube, .browser, .call, .service, .videoApp, .silence:
+    case .video, .youtube, .browser, .call, .dj, .service, .videoApp, .silence:
         return ["width=\(discItemWidth)", "background.image.corner_radius=0"]
     }
 }
@@ -2996,7 +3098,7 @@ func settleIntoSilence(from previous: NowPlaying) {
                             args += handOverSlot(to: silenceState, frames: note,
                                                  left: silenceDiscPadLeft, right: silenceDiscPad)
                         }
-                        let grow = springProgress((raw - slotHandover) / (1 - slotHandover))
+                        let grow = TweenCurve.arriving.apply((raw - slotHandover) / (1 - slotHandover))
                         args += ["--set", "media_disc", "background.image.scale=\(scaleArg(noteRest * grow))"]
                     }
                     runSketchybar(args)
@@ -3048,7 +3150,7 @@ func wakeFromSilence(to state: NowPlaying) {
                     args += handOverSlot(to: state, frames: cover,
                                          left: trackDiscPadLeft, right: trackDiscPad)
                 }
-                let grow = springProgress((raw - slotHandover) / (1 - slotHandover))
+                let grow = TweenCurve.arriving.apply((raw - slotHandover) / (1 - slotHandover))
                 args += ["--set", "media_disc", "background.image.scale=\(scaleArg(coverRest * grow))"]
             }
             runSketchybar(args)
@@ -3146,7 +3248,7 @@ func setFrameImage(cannedAdvanced: Bool = true) {
     var args = ["--set", "media_disc", "background.image=\(path.path)"]
     let scale = lastApplied.map { scaleArg(restingDiscScale($0)) }
         ?? ((lastApplied?.playing ?? true) ? playingScale : pausedScale)
-    if lastDiscScale != scale {
+    if !discScaleOwnedByTween, lastDiscScale != scale {
         args.append("background.image.scale=\(scale)")
         lastDiscScale = scale
     }
@@ -3567,19 +3669,27 @@ func drawTrack(_ state: NowPlaying, fadeIn: Bool, swap: Bool = false) {
         }
     }
     if swapping {
+        // The new picture turns from the first frame of its arrival: restarted
+        // here only because its frame count may differ from the last one's.
+        discScaleOwnedByTween = true
+        if state.playing { startSpin() } else { stopSpin() }
         runTween(
             curve: .linear, duration: trackArriveDuration,
             step: { raw, _ in
                 let settle = TweenCurve.arriving.apply(raw)
+                // Eased in, never past full size: the spring that used to land
+                // the cover went 6% over and back, which read as a bounce.
                 runSketchybar(trackSwapArgs(
                     text: movesText ? settle : 1,
                     lift: movesText ? -trackLift * (1 - settle) : 0,
-                    cover: trackCoverDip + (1 - trackCoverDip) * springProgress(raw),
+                    cover: trackCoverDip + (1 - trackCoverDip) * settle,
                     state: state))
             },
             completion: {
                 runSketchybar(trackSwapArgs(text: 1, lift: 0, cover: 1, state: state))
-                resumeSpin()
+                discScaleOwnedByTween = false
+                lastDiscScale = scaleArg(restingDiscScale(state))
+                if state.playing { if spinTimer == nil { startSpin() } } else { resumeSpin() }
             })
         return
     }
@@ -3784,17 +3894,44 @@ func classifySource(_ payload: [String: Any], artwork: CGImage?) -> MediaSource 
         // confirmWebSource); until then the thumbnail's shape decides.
         let title = payload["title"] as? String ?? ""
         if case .some(.some(let service)) = knownService(bundleID: bundleID, title: title) {
-            // A music site with a cover (Tidal, Spotify, Apple Music, YouTube
-            // Music, SoundCloud on the web) gets the spinning record the
-            // desktop players get; its mark is for when there is no cover, and
-            // video sites keep theirs.
-            if !service.isVideo, artwork != nil, !wide { return .music }
-            return .service(service)
+            if !service.isVideo { rememberMusicService(service, for: bundleID) }
+            return webSource(service, payload: payload, artwork: artwork, wide: wide)
+        }
+        // Not answered yet for this track: the music site this browser last
+        // played stands in while the tab is asked, as long as the artwork's shape
+        // agrees (square). Without it every new song showed the globe until the
+        // browser answered, a quarter of a second at best and three when the
+        // site renamed its tab late (2026-12-05).
+        if !wide, let sticky = lastMusicService(for: bundleID) {
+            return webSource(sticky, payload: payload, artwork: artwork, wide: wide)
         }
         return wide ? .youtube : .browser
     }
     if wide { return hasAppIcon(bundleID) ? .videoApp(bundleID) : .video }
     return .music
+}
+
+// A recognised site as the slot should show it: a music site with a cover (Tidal,
+// Spotify, Apple Music, YouTube Music, SoundCloud on the web) gets the spinning
+// record the desktop players get, a long Spotify item the episode's bars; its
+// mark is for when there is no cover, and video sites keep theirs.
+func webSource(_ service: WebService, payload: [String: Any], artwork: CGImage?, wide: Bool) -> MediaSource {
+    if service == .spotifyWeb, looksLikeWebEpisode(payload) { return .podcast }
+    if !service.isVideo, artwork != nil, !wide { return .music }
+    return .service(service)
+}
+
+// The music site each browser last played, per bundle id (see classifySource).
+// Read on the stream thread, written there and by the tab lookup's answer.
+let stickyLock = NSLock()
+var stickyMusicService: [String: WebService] = [:]
+func rememberMusicService(_ service: WebService, for bundleID: String) {
+    stickyLock.lock(); defer { stickyLock.unlock() }
+    stickyMusicService[bundleID] = service
+}
+func lastMusicService(for bundleID: String) -> WebService? {
+    stickyLock.lock(); defer { stickyLock.unlock() }
+    return stickyMusicService[bundleID]
 }
 
 // Whether a bundle id belongs to an installed app, asked once per id: a video
@@ -3815,8 +3952,8 @@ func hasAppIcon(_ bundleID: String) -> Bool {
 /// the same frame and show at the same scale as the symbol icons.
 func drawnAsMark(_ source: MediaSource) -> Bool {
     switch source {
-    case .service(let service): return service == .tidal || glyphMark(for: service) != nil || standInApp(for: service) != nil
-    case .videoApp, .silence: return true
+    case .service(let service): return service == .tidal || service == .spotifyWeb || glyphMark(for: service) != nil || standInApp(for: service) != nil
+    case .videoApp, .silence, .dj: return true
     default: return false
     }
 }
@@ -3851,8 +3988,11 @@ func parsePayload(_ payload: [String: Any]) -> (NowPlaying, CGImage?)? {
         image = decoded
         key = artworkKey(from: data)
     }
-    let displayMode: MediaDisplayMode = isSpotifyDJ(payload) ? .spotifyDJ : .track
-    let source = classifySource(payload, artwork: image)
+    // The DJ is drawn as a source of its own in an ordinary track state, so it
+    // arrives and leaves with the same swap as any song (see MediaSource.dj).
+    let isDJ = isSpotifyDJ(payload)
+    let displayMode: MediaDisplayMode = .track
+    let source: MediaSource = isDJ ? .dj : classifySource(payload, artwork: image)
     // Substituted here rather than at draw time for the same reason the cleaning
     // is: what lands in NowPlaying is what everything downstream compares on, so
     // the label budget and the artist-dropping both reason about the text that
@@ -3863,11 +4003,18 @@ func parsePayload(_ payload: [String: Any]) -> (NowPlaying, CGImage?)? {
         let album = sanitizeLabel(payload["album"] as? String ?? "")
         // Artist is emptied so applyTrackVisible drops the separator and the
         // artist item outright, rather than leaving a `~` with nothing after it.
-        shown = (podcastShowName(title: title, artist: artist, album: album), "")
+        // On the web the artist is the episode's host and the album is the
+        // show, which is what the pill names; the desktop app sends no artist.
+        let host = browserBundleIDs.contains(bundleID) ? "" : artist
+        shown = (podcastShowName(title: title, artist: host, album: album), "")
     case .video, .youtube, .videoApp:
         shown = (title, dropRedundantArtist(title: title, artist: artist))
     case .service(let service) where service.isVideo:
         shown = (title, dropRedundantArtist(title: title, artist: artist))
+    case .dj:
+        // What the DJ's payload calls itself is a page title on the web and
+        // "Up next" in the app; the pill just says who is talking.
+        shown = ("DJ", "")
     case .music, .browser, .call, .service, .silence:
         shown = (title, artist)
     }
@@ -3910,7 +4057,8 @@ func handleLine(_ line: String) {
 func confirmWebSource(_ payload: [String: Any], drawn: NowPlaying, artwork: CGImage?) {
     let bundleID = (payload["bundleIdentifier"] as? String ?? "").lowercased()
     let title = payload["title"] as? String ?? ""
-    guard browserBundleIDs.contains(bundleID), !title.isEmpty,
+    // A DJ line draws the same whatever tab it came from: no lookup to spend.
+    guard browserBundleIDs.contains(bundleID), !title.isEmpty, drawn.source != .dj,
           knownService(bundleID: bundleID, title: title) == nil
     else { return }
     // The artwork's shape, so the tab guess agrees with it: wide is video. No
@@ -3958,7 +4106,22 @@ func startStream() {
         task.arguments = ["stream", "--no-diff", "--debounce=100"]
         let pipe = Pipe()
         task.standardOutput = pipe
-        task.standardError = FileHandle.nullDevice
+        // media-control 0.7.7 cannot encode an infinite duration, which is what
+        // Spotify sends for a DJ line: it prints an error instead of the update,
+        // and the stream goes quiet for as long as the DJ talks. Quiet after an
+        // empty update read as nothing playing and the pill dropped to rest in
+        // the middle of the DJ (2026-12-05). The error is still news that
+        // something is playing, so it is read, and holds what is shown.
+        let errors = Pipe()
+        task.standardError = errors
+        DispatchQueue.global(qos: .utility).async {
+            let handle = errors.fileHandleForReading
+            while case let chunk = handle.availableData, !chunk.isEmpty {
+                if let text = String(data: chunk, encoding: .utf8), isUnreadableUpdate(text) {
+                    applyQueue.async { holdThroughUnreadableUpdate() }
+                }
+            }
+        }
         do {
             try task.run()
         } catch {
@@ -4635,6 +4798,9 @@ func selfTest() -> Int {
         wantsAudioLevels(state(.music, .spotifyDJ, spotifyBundleID)),
         "so does a DJ segment")
     expect(
+        !wantsAudioLevels(state(.music, .spotifyDJ, "company.thebrowser.dia")),
+        "the web DJ draws the canned wave: the tap reaches the app, not a browser tab")
+    expect(
         !wantsAudioLevels(state(.video, .track, "company.thebrowser.dia")),
         "a web video does not: it draws a dot, and tapping a browser is not in scope")
     expect(
@@ -4753,8 +4919,76 @@ func selfTest() -> Int {
            "recognises a DJ segment with no title at all")
     expect(!isSpotifyDJ(measuredDJ.filter { $0.key != "album" }),
            "rejects incomplete DJ metadata")
-    expect(parsePayload(measuredDJ)?.0.displayMode == .spotifyDJ,
+    expect(parsePayload(measuredDJ).map { $0.0.source == .dj && $0.0.title == "DJ" && $0.0.displayMode == .track } == true,
            "parsePayload carries DJ mode into state")
+
+    // Spotify on the web, measured in Dia on 2026-12-05.
+    let webDJ: [String: Any] = [
+        "bundleIdentifier": "company.thebrowser.dia",
+        "title": "Spotify - Web Player: Listen to Music, Podcasts, and Audiobooks Online",
+        "artist": "", "album": "", "duration": 5.511837, "playing": true,
+    ]
+    expect(isSpotifyDJ(webDJ), "the web DJ: page title, no artist, no album")
+    expect(parsePayload(webDJ).map { $0.0.source == .dj && $0.0.title == "DJ" && $0.0.artist.isEmpty } == true,
+           "the web DJ draws as the DJ with its own icon, not as a song titled with the page")
+    expect(discCacheKey(artworkHash: "", source: .dj) != discCacheKey(artworkHash: "", source: .podcast)
+           && drawnAsMark(.dj),
+           "the DJ has its own drawn icon, not the podcast's bars")
+    expect(isSpotifyDJ(webDJ.merging(["title": "Spotify \u{2013} Webspeler", "duration": NSNull()]) { _, new in new }),
+           "the web DJ in another language, without a duration yet")
+    let webSong: [String: Any] = [
+        "bundleIdentifier": "company.thebrowser.dia", "title": "A Song",
+        "artist": "An Artist", "album": "An Album", "duration": 188.758798, "playing": true,
+    ]
+    expect(!isSpotifyDJ(webSong), "a web song is not the DJ")
+    // Two DJ lines in a row are one state (no swap between them); the song
+    // after is a different track, so it gets the ordinary swap to its cover.
+    if let a = parsePayload(webDJ)?.0, let b = parsePayload(webDJ.merging(["duration": 9.87]) { _, new in new })?.0,
+       let song = parsePayload(webSong)?.0 {
+        expect(!isDifferentTrack(a, b) && isDifferentTrack(a, song), "DJ lines hold, the next song swaps in")
+    } else { expect(false, "DJ and song payloads parse") }
+    expect(!isSpotifyDJ(webDJ.merging(["artist": "Spotify"]) { _, new in new }),
+           "a page-titled payload with an artist is not the DJ")
+    expect(!isSpotifyDJ(webDJ.merging(["title": "Spotify Wrapped: the story"]) { _, new in new }),
+           "a title that only starts with the word Spotify is not the DJ")
+    expect(!isSpotifyDJ(webDJ.merging(["title": "Spotify - Company Info", "duration": 312.0]) { _, new in new }),
+           "a long untagged clip under a Spotify page title is not the DJ")
+    expect(!isSpotifyDJ(webDJ.merging(["bundleIdentifier": "com.apple.Music"]) { _, new in new }),
+           "outside a browser the page-title rule does not apply")
+    let webEpisode: [String: Any] = [
+        "bundleIdentifier": "company.thebrowser.dia", "title": "Episode 12: A Title",
+        "artist": "A Host", "album": "A Show", "duration": 4058.174694, "playing": true,
+    ]
+    expect(looksLikeWebEpisode(webEpisode) && !looksLikeWebEpisode(webSong), "an hour-long web item is an episode, a song is not")
+    expect(!isSpotifyDJ(webEpisode), "a web episode is not the DJ")
+    expect(isUnreadableUpdate("Invalid JSON value type in dictionary for key 'duration': inf (__NSCFNumber)\n"),
+           "media-control's error for the DJ's infinite duration counts as a sign of life")
+    expect(!isUnreadableUpdate("media-control: no such command\n"), "other errors do not")
+    rememberMusicService(.spotifyWeb, for: "company.thebrowser.dia")
+    let webTrack = NowPlaying(title: "A Song", artist: "An Artist", playing: true, artworkKey: "k",
+                              displayMode: .track, source: .music, bundleID: "company.thebrowser.dia")
+    expect(djFromUnreadableUpdate(after: webTrack)?.source == .dj, "an unreadable update after a Spotify web song is the DJ")
+    expect(djFromUnreadableUpdate(after: djFromUnreadableUpdate(after: webTrack)) == nil, "the DJ already up stays as it is")
+    var appTrack = webTrack; appTrack.bundleID = "com.apple.music"
+    expect(djFromUnreadableUpdate(after: appTrack) == nil, "outside a Spotify browser it is not the DJ")
+    var resting = webTrack; resting.source = .silence
+    expect(djFromUnreadableUpdate(after: resting) == nil && djFromUnreadableUpdate(after: nil) == nil,
+           "from rest, or nothing, an unreadable update says too little")
+    // A new song from the same browser before its tab has been asked: the site
+    // it last played stands in, so the slot never shows the globe in between.
+    let stickySquare = CGContext(data: nil, width: 8, height: 8, bitsPerComponent: 8, bytesPerRow: 0,
+                              space: CGColorSpaceCreateDeviceRGB(),
+                              bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)?.makeImage()
+    let stickyWide = CGContext(data: nil, width: 16, height: 8, bitsPerComponent: 8, bytesPerRow: 0,
+                            space: CGColorSpaceCreateDeviceRGB(),
+                            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)?.makeImage()
+    let unasked = webSong.merging(["bundleIdentifier": "com.vivaldi.vivaldi", "title": "Never Asked Song"]) { _, new in new }
+    expect(classifySource(unasked, artwork: stickySquare) == .browser, "an unknown browser with no history is the globe")
+    rememberMusicService(.spotifyWeb, for: "com.vivaldi.vivaldi")
+    expect(classifySource(unasked, artwork: stickySquare) == .music, "the last music site stands in: a cover spins, no globe")
+    expect(classifySource(unasked, artwork: stickyWide) == .youtube, "a wide thumbnail is still a video, not the music site")
+    expect(classifySource(unasked.merging(["duration": 3600.0]) { _, new in new }, artwork: stickySquare) == .podcast,
+           "an hour on Spotify's site is still an episode while the tab is asked")
     expect(parsePayload(measuredDJ.merging(["duration": 180]) { _, new in new })?.0.displayMode == .track,
            "parsePayload keeps duration-bearing media in track mode")
 

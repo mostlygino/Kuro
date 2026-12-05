@@ -34,16 +34,24 @@ if [[ "$item" == clock ]]; then
   toggle_card
 fi
 
+# The disc at rest (nothing playing, the silence's mark) has no card worth
+# opening: a left click there brings up your music service too, its existing
+# tab in Dia first (music_open.sh). The disc passes MUSIC_URL as $2.
+if [[ "$item" == media_pill && "$2" == https://* && "$BUTTON" != right && "$MODIFIER" != alt ]]; then
+  sketchybar --query media_disc 2>/dev/null | grep -q '"value": *"[^"]*-silence-' \
+    && exec "$PLUGINS/music_open.sh" "$2"
+fi
+
 [[ "$BUTTON" != right && "$MODIFIER" != alt ]] && toggle_card
 
 case "$item" in
   caffeinate) exec "$PLUGINS/caffeinate.sh" toggle ;;
   tailscale)  exec "$PLUGINS/tailscale.sh" toggle ;;
   wifi)       exec "$PLUGINS/wifi.sh" toggle ;;
-  # The disc passes MUSIC_URL when one is set: your music service, opened with
-  # the system's open, never the agent `open` in ~/.local/bin.
+  # The disc passes MUSIC_URL when one is set: your music service, its tab in
+  # Dia brought forward, or opened with the system's open (music_open.sh).
   media_pill)
-    [[ "$2" == https://* ]] && exec /usr/bin/open "$2"
+    [[ "$2" == https://* ]] && exec "$PLUGINS/music_open.sh" "$2"
     exec /opt/homebrew/bin/media-control toggle-play-pause ;;
   vitals)     exec "$PLUGINS/vitals.sh" open ;;
   # The chat that has waited longest, in Clonk; the card when nothing waits.

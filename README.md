@@ -69,8 +69,9 @@ piece of Wi-Fi that macOS now treats as location data.
 - **Now Playing with a spinning record**: the cover turns at 60 fps for Spotify,
   Apple Music and music sites in the browser (Tidal, Spotify, Apple Music,
   YouTube Music, SoundCloud); 12 web services recognised in all.
-- **Your music service a right-click away**: set `MUSIC_URL` (say Tidal) and a
-  right-click on the disc opens it; with nothing playing the pill wears its mark.
+- **Your music service a right-click away**: set `MUSIC_URL` (say Spotify on the
+  web or Tidal) and a right-click on the disc opens it; with nothing playing the
+  pill wears its mark.
 - **Claude account switcher**: with `CLAUDE_ACCOUNTS_CLI` set to Clonk's CLI, the
   Claude card lists your accounts with the live one in pink, and a click switches;
   Clonk keeps the logins in the keychain and asks first.
@@ -265,7 +266,11 @@ The pill knows what is playing, not only that something is.
   under a lamp. Play and pause wind it up and down like a platter; paused, the
   colour drains out of it to grey.
 - **Podcasts** get six bars that move to the voice itself, from a Core Audio
-  tap on the playing app, in Spotify and Apple Podcasts alike.
+  tap on the playing app, in Spotify and Apple Podcasts alike. Spotify's DJ
+  gets green headphones and "DJ" while it talks, and the next song swaps in with
+  its cover; on the web player too, where an episode also gets its six bars and
+  the show's name. A web page cannot be told to shuffle or repeat, so for a
+  browser those two buttons rest faint.
 - **Browser tabs** are recognised by asking the browser which tab is playing:
   twelve services are told apart, from YouTube and Netflix to SoundCloud,
   Tidal and Apple Music on the web. A music site that sends a cover gets the
@@ -285,10 +290,12 @@ The pill knows what is playing, not only that something is.
 - **Silence is shown, not hidden.** With nothing playing, or a pause longer
   than 30 seconds, the pill closes down to a music note in a capsule of its
   own: the system's `music.note` glyph, filled with the pink-to-red of Apple
-  Music. It does not move; it only glows a little, once every eight seconds.
+  Music. It holds still: nothing on the pill moves unless something plays.
   A right-click plays again. Name your music service in `sketchybar/local.sh`
-  (`MUSIC_URL=https://tidal.com/`) and the silence wears that service's mark
-  instead, and a right-click on the disc opens the service in your browser.
+  (`MUSIC_URL=https://open.spotify.com/` or `https://tidal.com/`) and the silence wears that service's mark
+  instead (for Spotify, the note in Spotify's green), and a click on it, or a
+  right-click on the disc, brings up the service: in Dia its tab that is already
+  open, the pinned one first, otherwise the address in your browser.
 
 A new track lifts the old title away and brings the next one up under a cover
 that springs into place. Music stopping is one continuous movement: the words

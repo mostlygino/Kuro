@@ -11,7 +11,7 @@
 # Your music service. A right-click on the Now Playing disc opens it (instead of
 # play/pause), and with nothing playing the pill wears its mark instead of the
 # music note: Tidal, Spotify, Apple Music, YouTube Music, SoundCloud and more.
-# export MUSIC_URL="https://tidal.com/"
+# export MUSIC_URL="https://open.spotify.com/"   # or https://tidal.com/
 
 # Switch between your Claude accounts from the Claude card, through Clonk, which
 # holds the logins in the keychain and switches them itself (it asks you first).

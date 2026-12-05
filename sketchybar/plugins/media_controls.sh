@@ -18,6 +18,10 @@ unsetopt BG_NICE
 # changes. Shuffle and repeat show theirs only for Apple Music, the one player
 # that answers for them over AppleScript; for anything else both stay grey and
 # claim nothing, because a guess about a toggle is worse than no indication.
+# A browser cannot be asked or told at all: a web page's media session has no
+# shuffle or repeat (Spotify on the web, measured 2026-12-05: both null), so
+# there the two are drawn faint and a press does nothing, rather than look like
+# buttons that silently fail.
 #
 # The strip opens on hover, from hoverwatch, and the buttons act on click. The
 # three transport buttons dip under the finger and the two modes crossfade to
@@ -41,6 +45,7 @@ REPEAT_OFF="󰑗"
 # Lit is the answer "this is on"; muted covers both "off" and "nobody said".
 MODE_ON_COLOR=0xfff5f5f7
 MODE_OFF_COLOR=0xff8e8e93
+MODE_NONE_COLOR=0x408e8e93
 BUTTON_COLOR=0xfff5f5f7
 # A pressed button dips to this and comes back, which is the only press
 # feedback a glyph can give: it has no scale that does not relayout the strip.
@@ -61,16 +66,34 @@ swap_glyph() {
 # Shuffle as a glyph pair rather than by colour alone, and repeat as three
 # glyphs, because repeat has three states and a colour cannot say which. The
 # crossed-out arrows read as off at a glance even before the colour registers.
+# The app holding the Now Playing session.
+session_bundle() {
+  "$MEDIA_CONTROL" get 2>/dev/null | /usr/bin/python3 -c '
+import json, sys
+try:
+    print((json.load(sys.stdin) or {}).get("bundleIdentifier") or "")
+except Exception:
+    print("")
+' 2>/dev/null
+}
+
+# The browsers mediawatch knows (browserBundleIDs in assets/mediawatch.swift).
+is_browser() {
+  case "${1:l}" in
+    company.thebrowser.dia|company.thebrowser.browser|com.apple.safari|com.google.chrome|com.brave.browser|org.mozilla.firefox|com.microsoft.edgemac|com.vivaldi.vivaldi|com.operasoftware.opera) return 0 ;;
+  esac
+  return 1
+}
+
 set_mode_glyphs() {
   local bundle modes shuffle repeat
 
-  bundle=$("$MEDIA_CONTROL" get 2>/dev/null | /usr/bin/python3 -c '
-import json, sys
-try:
-    print(json.load(sys.stdin).get("bundleIdentifier") or "")
-except Exception:
-    print("")
-' 2>/dev/null)
+  bundle=$(session_bundle)
+  if is_browser "$bundle"; then
+    swap_glyph transport.shuffle "$SHUFFLE_ON" "$MODE_NONE_COLOR"
+    swap_glyph transport.repeat "$REPEAT_ALL" "$MODE_NONE_COLOR"
+    return
+  fi
 
   # Only ask the app that is actually holding the session. `tell application` is
   # not a read-only verb: naming an app that is not running launches it, and a
@@ -117,6 +140,10 @@ if [[ "$1" == "press" ]]; then
           "$NAME" icon.color = "$BUTTON_PRESSED_COLOR" 0 0 linear \
           "$NAME" icon.color "$BUTTON_PRESSED_COLOR" "$BUTTON_COLOR" 0 260 out 2>/dev/null &!
       ;;
+  esac
+  # Nothing a web page can do with these: no press, no feedback (see above).
+  case "$2" in
+    toggle-shuffle|toggle-repeat) is_browser "$(session_bundle)" && exit 0 ;;
   esac
   "$MEDIA_CONTROL" "$2" >/dev/null 2>&1
   # The command returns before the player has flipped, so asking immediately

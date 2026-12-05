@@ -30,7 +30,7 @@ if args.first == "--marks", args.count == 2 {
             kCGImageSourceThumbnailMaxPixelSize: 300,
         ] as CFDictionary)
     }
-    var shapes: [(String, MediaSource)] = [("music", .music), ("podcast", .podcast), ("silence", .silence)]
+    var shapes: [(String, MediaSource)] = [("music", .music), ("podcast", .podcast), ("dj", .dj), ("silence", .silence)]
     shapes += WebService.allCases.map { ($0.rawValue, MediaSource.service($0)) }
     shapes += [("youtube-guess", .youtube), ("browser", .browser), ("call", .call), ("video", .video)]
     shapes += ["com.apple.TV", "com.apple.QuickTimePlayerX", "com.colliderli.iina", "org.videolan.vlc"]
@@ -55,6 +55,7 @@ if args.first == "--marks", args.count == 2 {
 let demoNotification = Notification.Name("sketchybar.mediawatch.demo")
 // `mediawatch --demo call` plays a stand-in Teams meeting instead, to see the
 // meeting clock without being in one.
+// `--demo podcast` and `--demo dj` show those two states the same way.
 if args.first == "--demo" {
     DistributedNotificationCenter.default().postNotificationName(
         demoNotification, object: nil, userInfo: ["kind": args.dropFirst().first ?? "track"],
@@ -234,6 +235,21 @@ DistributedNotificationCenter.default().addObserver(
             showTrack(call)
             applyQueue.asyncAfter(deadline: .now() + 7) {
                 if lastApplied == call { enterSilence() }
+            }
+            return
+        }
+        // `--demo podcast` and `--demo dj`: an episode's bars and the DJ's
+        // headphones, for a few seconds each, to see them without playing one.
+        if kind == "podcast" || kind == "dj" {
+            let source: MediaSource = kind == "dj" ? .dj : .podcast
+            let state = NowPlaying(
+                title: kind == "dj" ? "DJ" : "A Show", artist: "", playing: true,
+                artworkKey: discCacheKey(artworkHash: "", source: source),
+                displayMode: .track, source: source, bundleID: "")
+            currentArtwork = nil
+            showTrack(state)
+            applyQueue.asyncAfter(deadline: .now() + 6) {
+                if lastApplied == state { enterSilence() }
             }
             return
         }

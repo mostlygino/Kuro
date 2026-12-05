@@ -123,6 +123,13 @@ func tabListingScript(for bundleID: String) -> String? {
 }
 
 let serviceLock = NSLock()
+let tabRetitleDelay: TimeInterval = 2.5
+// A listing that failed (the browser busy, a prompt not yet answered) is no
+// answer about the track, so it is not cached; it may be asked again on a
+// later update, but not more often than this, so a browser that never answers
+// does not cost a subprocess per payload.
+var serviceFailedAt: [String: Date] = [:]
+let serviceFailureBackoff: TimeInterval = 10
 var serviceAnswers: [String: WebService?] = [:]
 var serviceLookupsInFlight: Set<String> = []
 
@@ -139,15 +146,22 @@ func knownService(bundleID: String, title: String) -> WebService?? {
 /// Asks the browser, off every queue that matters, and hands the answer back on
 /// applyQueue. Bounded to two seconds: a browser that hangs, or a permission
 /// prompt nobody answers, must not stall anything.
-func lookUpService(bundleID: String, title: String, wide: Bool? = nil,
+///
+/// A site renames its tab after the song has already started: Spotify on the
+/// web was asked the moment a song began, no tab named it yet, the "no answer"
+/// was cached for the whole song and it showed as a globe instead of its cover
+/// (2026-12-05). So no answer is asked once more, a moment later, before it is
+/// believed.
+func lookUpService(bundleID: String, title: String, wide: Bool? = nil, retry: Bool = true,
                    then finish: @escaping (WebService?) -> Void) {
     let key = serviceKey(bundleID, title)
     serviceLock.lock()
-    let claimed = serviceAnswers[key] == nil && !serviceLookupsInFlight.contains(key)
+    let backedOff = serviceFailedAt[key].map { Date().timeIntervalSince($0) < serviceFailureBackoff } ?? false
+    let claimed = serviceAnswers[key] == nil && (!serviceLookupsInFlight.contains(key) || !retry) && (!backedOff || !retry)
     if claimed { serviceLookupsInFlight.insert(key) }
     serviceLock.unlock()
     guard claimed, let script = tabListingScript(for: bundleID) else { return }
-    DispatchQueue.global(qos: .utility).async {
+    DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + (retry ? 0 : tabRetitleDelay)) {
         let task = Process()
         task.executableURL = URL(fileURLWithPath: "/usr/bin/osascript")
         task.arguments = ["-e", script]
@@ -155,16 +169,38 @@ func lookUpService(bundleID: String, title: String, wide: Bool? = nil,
         task.standardOutput = pipe
         task.standardError = FileHandle.nullDevice
         var listing = ""
-        if (try? task.run()) != nil {
+        let launched = (try? task.run()) != nil
+        if launched {
             let deadline = DispatchTime.now() + 2
             let done = DispatchSemaphore(value: 0)
             DispatchQueue.global().async {
                 listing = String(data: pipe.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) ?? ""
                 done.signal()
             }
-            if done.wait(timeout: deadline) == .timedOut { task.terminate() }
+            // Output closed means osascript is on its way out: wait for that, so
+            // its status is there to read. Past the deadline it is stopped.
+            if done.wait(timeout: deadline) == .timedOut { task.terminate() } else { task.waitUntilExit() }
         }
+        // Only a process that ran and has ended has a status to read: asking a
+        // never-launched or still-running Process for one raises.
+        let status: Int32? = launched && !task.isRunning ? task.terminationStatus : nil
         let service = serviceFromTabs(listing, playingTitle: title, wide: wide)
+        tracePause("tab lookup: \(listing.split(separator: "\n").count) tabs, osascript status "
+                   + "\(status.map(String.init) ?? "none"), answer \(service?.rawValue ?? "none")"
+                   + (retry ? "" : " (second ask)"))
+        if status != 0 {
+            serviceLock.lock()
+            serviceLookupsInFlight.remove(key)
+            if serviceFailedAt.count > 64 { serviceFailedAt.removeAll() }
+            serviceFailedAt[key] = Date()
+            serviceLock.unlock()
+            return
+        }
+        if service == nil, retry {
+            // Still in flight: the second ask takes the claim over.
+            lookUpService(bundleID: bundleID, title: title, wide: wide, retry: false, then: finish)
+            return
+        }
         serviceLock.lock()
         serviceLookupsInFlight.remove(key)
         if serviceAnswers.count > 64 { serviceAnswers.removeAll() }
@@ -216,14 +252,13 @@ func symbolMark(for service: WebService) -> SlotIcon? {
         return SlotIcon(symbol: "play.tv.fill", palette: [rgb(0, 0.66, 0.88)], motion: .breathe)
     case .soundcloud:
         return SlotIcon(symbol: "cloud.fill", palette: [rgb(1, 0.33, 0)], motion: .breathe)
-    case .spotifyWeb:
-        return SlotIcon(symbol: "music.note", palette: [rgb(0.11, 0.73, 0.33)], motion: .breathe)
     case .appleMusicWeb:
         return SlotIcon(symbol: "music.note", palette: [rgb(0.98, 0.18, 0.28)], motion: .breathe)
     // Apple TV on the web wears the Apple TV app's own icon: its symbol comes
     // out as a blank tile in one colour.
-    // Tidal's mark is its four diamonds, drawn by drawTidalMark.
-    case .netflix, .disney, .vimeo, .appleTV, .tidal:
+    // Tidal's mark is its four diamonds, drawn by drawTidalMark; Spotify's is
+    // its green disc with three arcs, drawn by drawSpotifyMark.
+    case .netflix, .disney, .vimeo, .appleTV, .tidal, .spotifyWeb:
         return nil
     }
 }
@@ -278,6 +313,70 @@ func drawTidalMark(into ctx: CGContext, size: Int, phase: CGFloat) {
     ctx.fillPath()
 }
 
+/// Spotify's mark: a green disc with three dark arcs across it, widest and
+/// heaviest at the top. It stood in as a green music note until 2026-12-05,
+/// when Spotify on the web became the music service on this bar.
+func drawSpotifyMark(into ctx: CGContext, size: Int, phase: CGFloat) {
+    let canvas = CGFloat(size)
+    ctx.clear(CGRect(x: 0, y: 0, width: canvas, height: canvas))
+    let (alpha, grow) = breath(phase)
+    let r = canvas * 0.45 * grow
+    let c = CGPoint(x: canvas / 2, y: canvas / 2)
+    ctx.setFillColor(CGColor(srgbRed: 0.118, green: 0.843, blue: 0.376, alpha: alpha))
+    ctx.fillEllipse(in: CGRect(x: c.x - r, y: c.y - r, width: 2 * r, height: 2 * r))
+    // Each arc runs left to right and bows upward; y is from the centre, up.
+    let arcs: [(y: CGFloat, left: CGFloat, right: CGFloat, bow: CGFloat, width: CGFloat)] = [
+        (0.27, -0.55, 0.55, 0.22, 0.165),
+        (-0.03, -0.46, 0.46, 0.17, 0.14),
+        (-0.30, -0.37, 0.37, 0.13, 0.115),
+    ]
+    ctx.setStrokeColor(CGColor(srgbRed: 0.07, green: 0.07, blue: 0.07, alpha: alpha))
+    ctx.setLineCap(.round)
+    for arc in arcs {
+        ctx.setLineWidth(r * arc.width)
+        ctx.move(to: CGPoint(x: c.x + r * arc.left, y: c.y + r * (arc.y - arc.bow / 2)))
+        ctx.addQuadCurve(to: CGPoint(x: c.x + r * arc.right, y: c.y + r * (arc.y - arc.bow / 2)),
+                         control: CGPoint(x: c.x, y: c.y + r * (arc.y + arc.bow)))
+        ctx.strokePath()
+    }
+}
+
+/// Spotify's DJ talking: headphones, with two small sound arcs either side that
+/// light up from the inside out and fade, a two-second loop. The breath the
+/// other marks use was too quiet on a line icon to read as anything happening
+/// (2026-12-05); the arcs say "someone is talking" the way the call icon's
+/// waves do, and the headphones never move, so nothing bounces.
+func drawDJMark(into ctx: CGContext, size: Int, phase: CGFloat, color: CGColor) {
+    let canvas = CGFloat(size)
+    ctx.clear(CGRect(x: 0, y: 0, width: canvas, height: canvas))
+    let config = NSImage.SymbolConfiguration(pointSize: canvas * 0.55, weight: .semibold)
+        .applying(NSImage.SymbolConfiguration(paletteColors: [NSColor(cgColor: color) ?? .systemGreen]))
+    if let phones = NSImage(systemSymbolName: "headphones", accessibilityDescription: nil)?
+        .withSymbolConfiguration(config) {
+        let fit = min(1, canvas * 0.6 / max(phones.size.width, phones.size.height))
+        let drawn = CGSize(width: phones.size.width * fit, height: phones.size.height * fit)
+        NSGraphicsContext.saveGraphicsState()
+        NSGraphicsContext.current = NSGraphicsContext(cgContext: ctx, flipped: false)
+        phones.draw(in: NSRect(x: (canvas - drawn.width) / 2, y: (canvas - drawn.height) / 2,
+                               width: drawn.width, height: drawn.height))
+        NSGraphicsContext.restoreGraphicsState()
+    }
+    // Inner arc first, the outer a quarter loop behind; each rises and falls on
+    // a smooth cosine, never quite out, so the icon has no blank frame.
+    ctx.setLineCap(.round)
+    ctx.setLineWidth(canvas * 0.05)
+    let centre = CGPoint(x: canvas / 2, y: canvas / 2)
+    for (ring, lag) in [(0.385, 0.0), (0.465, 0.25)] as [(CGFloat, CGFloat)] {
+        let light = 0.18 + 0.82 * pow((1 - cos((phase - lag) * 2 * .pi)) / 2, 1.4)
+        ctx.setStrokeColor(color.copy(alpha: light) ?? color)
+        for side in [0.0, CGFloat.pi] {
+            ctx.addArc(center: centre, radius: canvas * ring,
+                       startAngle: side - 0.42, endAngle: side + 0.42, clockwise: false)
+            ctx.strokePath()
+        }
+    }
+}
+
 /// A video app's own icon, breathing, for the slot.
 func drawAppIcon(_ icon: CGImage, into ctx: CGContext, size: Int, phase: CGFloat) {
     let canvas = CGFloat(size)
@@ -297,10 +396,11 @@ func appIconImage(bundleID: String, pixels: Int) -> CGImage? {
 }
 
 /// Frames for a mark drawn by `draw`, cached under `key` like the other slots.
-func renderMarkFrames(key: String, draw: (CGContext, Int, CGFloat) -> Void) throws -> [URL] {
+func renderMarkFrames(key: String, count: Int = slotIconFrameCount,
+                      draw: (CGContext, Int, CGFloat) -> Void) throws -> [URL] {
     let root = try cacheRoot().appendingPathComponent(key, isDirectory: true)
     let fm = FileManager.default
-    let urls = (0..<slotIconFrameCount).map {
+    let urls = (0..<max(1, count)).map {
         root.appendingPathComponent(String(format: "frame-%03d.png", $0))
     }
     if urls.allSatisfy({ fm.fileExists(atPath: $0.path) }) {
@@ -316,7 +416,7 @@ func renderMarkFrames(key: String, draw: (CGContext, Int, CGFloat) -> Void) thro
             space: CGColorSpaceCreateDeviceRGB(),
             bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
         else { throw NSError(domain: "mediawatch.mark", code: 1) }
-        draw(ctx, side, CGFloat(index) / CGFloat(slotIconFrameCount))
+        draw(ctx, side, CGFloat(index) / CGFloat(max(1, count)))
         guard let image = ctx.makeImage(), let data = pngData(from: image) else {
             throw NSError(domain: "mediawatch.mark", code: 2)
         }
@@ -358,6 +458,6 @@ func serviceSelfTest(_ expect: (Bool, String) -> Void) {
                            playingTitle: "Travis Scott - RELOCATE", wide: true) == nil,
            "a video is never Tidal, even with Tidal the only known site open")
     expect(WebService.allCases.allSatisfy {
-        $0 == .tidal || glyphMark(for: $0) != nil || symbolMark(for: $0) != nil || standInApp(for: $0) != nil
+        $0 == .tidal || $0 == .spotifyWeb || glyphMark(for: $0) != nil || symbolMark(for: $0) != nil || standInApp(for: $0) != nil
     }, "every service has a mark")
 }
