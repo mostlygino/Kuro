@@ -293,7 +293,7 @@ The pill knows what is playing, not only that something is.
   Music. It holds still: nothing on the pill moves unless something plays.
   A right-click plays again. Name your music service in `sketchybar/local.sh`
   (`MUSIC_URL=https://open.spotify.com/` or `https://tidal.com/`) and the silence wears that service's mark
-  instead (for Spotify, the note in Spotify's green), and a click on it, or a
+  instead (for Spotify, its logo, still), and a click on it, or a
   right-click on the disc, brings up the service: in Dia its tab that is already
   open, the pinned one first, otherwise the address in your browser.
 

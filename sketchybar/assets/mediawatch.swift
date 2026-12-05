@@ -1305,7 +1305,7 @@ func discCacheKey(artworkHash: String, source: MediaSource) -> String {
     case .dj: return cachePrefix + "mark-v2-dj"
     case .service(let service): return cachePrefix + "mark-v3-" + service.rawValue
     case .videoApp(let bundleID): return cachePrefix + "app-v1-" + bundleID
-    case .silence: return cachePrefix + "silence-v8" + (silenceService.map { "-" + $0.rawValue } ?? "")
+    case .silence: return cachePrefix + "silence-v9" + (silenceService.map { "-" + $0.rawValue } ?? "")
     }
 }
 
@@ -1791,10 +1791,10 @@ func renderDiscFrames(image: CGImage?, key: String, source: MediaSource) throws 
     // (2026-12-05; it glowed once every eight seconds before). One frame also
     // means no timer at all, see startSpin.
     case .silence:
+        // Spotify on the web rests on its own logo, still (Gino, 2026-12-05;
+        // a green note for a moment before that).
         if silenceService == .spotifyWeb {
-            return try renderMarkFrames(key: key, count: 1) {
-                drawSilenceMark(into: $0, size: $1, phase: $2, top: spotifyGreenLight, bottom: spotifyGreen)
-            }
+            return try renderMarkFrames(key: key, count: 1) { ctx, size, _ in drawSpotifyMark(into: ctx, size: size, phase: 0) }
         }
         if let service = silenceService {
             return Array(try renderDiscFrames(image: nil, key: key, source: .service(service)).prefix(1))
@@ -1841,10 +1841,8 @@ func renderDiscFrames(image: CGImage?, key: String, source: MediaSource) throws 
 let silenceInterval: TimeInterval = 8.0 / TimeInterval(slotIconFrameCount)
 let silenceNoteTop = CGColor(srgbRed: 0xff / 255, green: 0x8f / 255, blue: 0xa3 / 255, alpha: 1)
 let silenceNoteBottom = CGColor(srgbRed: 0xfa / 255, green: 0x3c / 255, blue: 0x5c / 255, alpha: 1)
-// Spotify's green, for the DJ's headphones and the silence when MUSIC_URL is
-// Spotify on the web: the note goes from a lighter green to the brand's own.
+// Spotify's green, for the DJ's headphones.
 let spotifyGreen = CGColor(srgbRed: 0x1e / 255, green: 0xd7 / 255, blue: 0x60 / 255, alpha: 1)
-let spotifyGreenLight = CGColor(srgbRed: 0x6c / 255, green: 0xe8 / 255, blue: 0x98 / 255, alpha: 1)
 func drawSilenceMark(into ctx: CGContext, size: Int, phase: CGFloat,
                      top: CGColor = silenceNoteTop, bottom: CGColor = silenceNoteBottom) {
     let canvas = CGFloat(size)
