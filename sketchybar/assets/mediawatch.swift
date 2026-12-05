@@ -2199,7 +2199,7 @@ var hiddenForPause = false
 let debugPauseHide = !(env["MEDIAWATCH_DEBUG"] ?? "").isEmpty
 func tracePause(_ message: String) {
     guard debugPauseHide else { return }
-    let line = "\(Date()) \(message)\n"
+    let line = String(format: "%.3f ", Date().timeIntervalSince1970) + message + "\n"
     if let handle = FileHandle(forWritingAtPath: "/tmp/mediawatch-debug.log") {
         handle.seekToEndOfFile()
         handle.write(Data(line.utf8))
@@ -2492,14 +2492,14 @@ func setTrackChrome(_ amount: CGFloat, state: NowPlaying) {
 // transitions weight them: leaving should get out of the way, arriving is the
 // part that is looked at. When only the cover changed the text stays put and
 // only the cover moves.
-let trackLeaveDuration: TimeInterval = 0.16
-let trackArriveDuration: TimeInterval = 0.32
+let trackLeaveDuration: TimeInterval = 0.12
+let trackArriveDuration: TimeInterval = 0.22
 // Points the text travels. Enough to read as movement, not enough to read as
 // the text going anywhere.
 let trackLift: CGFloat = 3
 // How small the cover gets before the swap. Not zero: a cover that vanishes and
 // reappears is a blink, one that dips and comes back is a change.
-let trackCoverDip: CGFloat = 0.25
+let trackCoverDip: CGFloat = 0.55
 
 // `text` is how present the words are, 0 to 1; `lift` their offset in points,
 // positive up; `cover` the disc's share of its resting scale, which may run
@@ -2664,11 +2664,32 @@ func leaveTrack(_ previous: NowPlaying) {
                 cover: 1 - (1 - trackCoverDip) * progress,
                 state: previous))
         },
-        completion: {
-            guard let target = pendingTrack else { return }
-            pendingTrack = nil
-            drawTrack(target, fadeIn: false, swap: true)
-        })
+        completion: { finishLeave(waited: 0) })
+}
+
+// The swap's out half is done. A music site's song can arrive in two updates,
+// the words first and its cover a moment later (Spotify on the web: 112 ms,
+// measured 2026-12-05); drawing the first would show the site's mark and then
+// swap again to the cover. So a cover-less music item is given a moment for its
+// cover to catch up (the target is retargeted by the next update meanwhile),
+// and the pill holds its dip until then, never longer than coverWait.
+let coverWait: TimeInterval = 0.35
+func finishLeave(waited: TimeInterval) {
+    guard let target = pendingTrack else {
+        discScaleOwnedByTween = false
+        return
+    }
+    if awaitsCover(target), waited < coverWait {
+        applyQueue.asyncAfter(deadline: .now() + 0.03) { finishLeave(waited: waited + 0.03) }
+        return
+    }
+    pendingTrack = nil
+    drawTrack(target, fadeIn: false, swap: true)
+}
+
+func awaitsCover(_ state: NowPlaying) -> Bool {
+    if case .service(let service) = state.source { return !service.isVideo }
+    return false
 }
 
 // The capsule itself: fill, border and shadow all carry their alpha in the top
@@ -3365,6 +3386,11 @@ func startSpin(rate: Double = 1) {
 // Artwork rides along with the state instead of sitting in a global that the
 // stream thread writes and applyQueue reads. Same reason as the spin: the
 // decoded image was being swapped out from under whoever was rendering with it.
+// Set for a moment after a track went through at once, so the update right
+// behind it is settled the usual way rather than also jumping the queue.
+var debounceRecentlyFired = false
+let djEntryDelay: TimeInterval = 1.0
+
 func scheduleApply(_ state: NowPlaying?, artwork: CGImage?) {
     applyQueue.async {
         // A pause is the one edge where the debounce below is visible: the disc
@@ -3396,7 +3422,22 @@ func scheduleApply(_ state: NowPlaying?, artwork: CGImage?) {
             commit(state)
         }
         pendingWorkItem = work
-        applyQueue.asyncAfter(deadline: .now() + 0.08, execute: work)
+        // A different track with nothing else waiting goes at once: its swap is
+        // the visible reaction, and updates that follow inside the swap only
+        // retarget it. Everything else (heartbeats, bursts) is still settled.
+        let leading = state.map { next in
+            lastApplied.map { isDifferentTrack($0, next) } ?? false
+        } ?? false
+        // The DJ only once it has lasted: Spotify on the web shows its page
+        // title, the DJ's fingerprint, for half a second between any two songs
+        // too (2026-12-05), and the headphones flashed up at every change. A
+        // real DJ line runs for seconds; the next song inside this wait cancels
+        // it like any newer update.
+        let entersDJ = state?.source == .dj && lastApplied?.source != .dj
+        let delay = entersDJ ? djEntryDelay : (leading && !debounceRecentlyFired ? 0 : 0.08)
+        applyQueue.asyncAfter(deadline: .now() + delay, execute: work)
+        debounceRecentlyFired = leading
+        if leading { applyQueue.asyncAfter(deadline: .now() + 0.08) { debounceRecentlyFired = false } }
     }
 }
 
@@ -3572,6 +3613,19 @@ func showTrack(_ state: NowPlaying) {
         togglePlayback(from: previous, to: state)
         return
     }
+    // The same song with a new picture of its cover (Spotify on the web sends
+    // the cover again, at another size, a moment after the song starts): the
+    // frames are replaced in place, mid-spin, with no swap. It took a whole swap,
+    // dip and all, half a second after the first (2026-12-05).
+    if let previous = lastApplied, previous.displayMode == .track, playerDrawn, playerPresence >= 1,
+       pendingTrack == nil, transitionTimer == nil, !textChanged(previous, state),
+       previous.source == state.source, previous.playing == state.playing,
+       previous.artworkKey != state.artworkKey
+    {
+        tracePause("same song, new cover: replaced in place")
+        drawTrack(state, fadeIn: false)
+        return
+    }
     // Something else is playing and the pill is fully up: swap rather than cut.
     // A second payload inside the out half only retargets it.
     if let previous = lastApplied, previous.displayMode == .track,
@@ -3629,6 +3683,8 @@ func drawTrack(_ state: NowPlaying, fadeIn: Bool, swap: Bool = false) {
     }
     if needsFrames {
         do {
+            let renderStart = Date()
+            defer { tracePause("frames: \(state.source) in \(Int(Date().timeIntervalSince(renderStart) * 1000)) ms") }
             framePaths = try renderDiscFrames(
                 image: currentArtwork, key: state.artworkKey, source: state.source)
             frameIndex = 0
@@ -3653,6 +3709,7 @@ func drawTrack(_ state: NowPlaying, fadeIn: Bool, swap: Bool = false) {
     // dip; applyTrackVisible sets the real value in the next message.
     if swapping { lastDiscScale = scaleArg(restingDiscScale(state)) }
     setFrameImage()
+    tracePause("shown: \(state.source)\(swapping ? " (swap)" : "")")
     applyTrackVisible(
         state, discDrawing: true, fade: entryFade,
         discFade: swapping ? trackCoverDip : nil)
@@ -3925,13 +3982,33 @@ func webSource(_ service: WebService, payload: [String: Any], artwork: CGImage?,
 // Read on the stream thread, written there and by the tab lookup's answer.
 let stickyLock = NSLock()
 var stickyMusicService: [String: WebService] = [:]
+// Kept on disk too, so the first song after a restart does not show the globe.
+let stickyFile = CommandLine.arguments.contains("--self-test")
+    ? nil : (try? cacheRoot().appendingPathComponent("music-sites.json"))
+var stickyLoaded = false
 func rememberMusicService(_ service: WebService, for bundleID: String) {
     stickyLock.lock(); defer { stickyLock.unlock() }
+    loadStickyLocked()
+    guard stickyMusicService[bundleID] != service else { return }
     stickyMusicService[bundleID] = service
+    if let stickyFile, let data = try? JSONSerialization.data(
+        withJSONObject: stickyMusicService.mapValues(\.rawValue)) {
+        try? data.write(to: stickyFile, options: .atomic)
+    }
 }
 func lastMusicService(for bundleID: String) -> WebService? {
     stickyLock.lock(); defer { stickyLock.unlock() }
+    loadStickyLocked()
     return stickyMusicService[bundleID]
+}
+func loadStickyLocked() {
+    guard !stickyLoaded else { return }
+    stickyLoaded = true
+    guard let stickyFile, let data = try? Data(contentsOf: stickyFile),
+          let saved = (try? JSONSerialization.jsonObject(with: data)) as? [String: String] else { return }
+    for (bundle, raw) in saved {
+        if let service = WebService(rawValue: raw), stickyMusicService[bundle] == nil { stickyMusicService[bundle] = service }
+    }
 }
 
 // Whether a bundle id belongs to an installed app, asked once per id: a video
@@ -4037,6 +4114,9 @@ func parsePayload(_ payload: [String: Any]) -> (NowPlaying, CGImage?)? {
     )
 }
 
+// Debug trace only: what the last traced payload was, so each change is logged once.
+var lastTracedTitle = "", lastTracedSource: MediaSource = .silence, lastTracedArt = false
+
 func handleLine(_ line: String) {
     guard let data = line.data(using: .utf8),
           let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
@@ -4045,6 +4125,10 @@ func handleLine(_ line: String) {
     guard let parsed = parsePayload(payload) else {
         scheduleApply(nil, artwork: nil)
         return
+    }
+    if debugPauseHide, lastTracedTitle != parsed.0.title || lastTracedSource != parsed.0.source || lastTracedArt != (parsed.1 != nil) {
+        lastTracedTitle = parsed.0.title; lastTracedSource = parsed.0.source; lastTracedArt = parsed.1 != nil
+        tracePause("payload: source \(parsed.0.source) art \(parsed.1 != nil) title-length \(parsed.0.title.count)")
     }
     scheduleApply(parsed.0, artwork: parsed.1)
     confirmSpotifySource(payload, drawn: parsed.0)
@@ -4103,7 +4187,9 @@ func startStream() {
         // latency and measured identical: a pause reaches this stream 93ms after
         // the keypress either way, so the window is not what the pill was waiting
         // on. That 93ms is Spotify and MediaRemote, and it is the floor.
-        task.arguments = ["stream", "--no-diff", "--debounce=100"]
+        // 40 since 2026-12-05: a track change waited the full 100 here before
+        // the pill could start reacting; the pause floor above is unaffected.
+        task.arguments = ["stream", "--no-diff", "--debounce=40"]
         let pipe = Pipe()
         task.standardOutput = pipe
         // media-control 0.7.7 cannot encode an infinite duration, which is what
@@ -4961,6 +5047,11 @@ func selfTest() -> Int {
     ]
     expect(looksLikeWebEpisode(webEpisode) && !looksLikeWebEpisode(webSong), "an hour-long web item is an episode, a song is not")
     expect(!isSpotifyDJ(webEpisode), "a web episode is not the DJ")
+    expect(awaitsCover(NowPlaying(title: "A", artist: "B", playing: true, artworkKey: "", displayMode: .track,
+                                  source: .service(.spotifyWeb), bundleID: "company.thebrowser.dia"))
+           && !awaitsCover(NowPlaying(title: "A", artist: "B", playing: true, artworkKey: "", displayMode: .track,
+                                      source: .service(.youtube), bundleID: "company.thebrowser.dia")),
+           "a music site's song waits for its cover; a video site's mark does not")
     expect(isUnreadableUpdate("Invalid JSON value type in dictionary for key 'duration': inf (__NSCFNumber)\n"),
            "media-control's error for the DJ's infinite duration counts as a sign of life")
     expect(!isUnreadableUpdate("media-control: no such command\n"), "other errors do not")
