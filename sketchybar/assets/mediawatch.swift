@@ -437,7 +437,13 @@ func isSpotifyWebDJ(_ payload: [String: Any]) -> Bool {
     guard browserBundleIDs.contains(bundleID), field("artist").isEmpty, field("album").isEmpty else { return false }
     let duration = (payload["duration"] as? Double) ?? (payload["duration"] as? NSNumber)?.doubleValue ?? 0
     guard duration < 60 else { return false }
-    return title.hasPrefix("spotify - ") || title.hasPrefix("spotify \u{2013} ") || title.hasPrefix("spotify \u{2014} ")
+    // The title is not always the page's: on 2026-12-05 the DJ's first, readable
+    // update carried another title altogether (55 characters, not "Spotify -
+    // ..."), still with no artist, no album and no length. So in a browser
+    // whose music site is Spotify, that empty pair is the DJ whatever the title
+    // says; elsewhere only Spotify's page title counts.
+    let pageTitle = title.hasPrefix("spotify - ") || title.hasPrefix("spotify \u{2013} ") || title.hasPrefix("spotify \u{2014} ")
+    return pageTitle || lastMusicService(for: bundleID) == .spotifyWeb
 }
 
 // An episode on Spotify's web player looks like a song: title, the host as
@@ -2287,7 +2293,7 @@ func holdThroughUnreadableUpdate() {
     }
     if let dj = djFromUnreadableUpdate(after: lastApplied) {
         tracePause("unreadable update after Spotify on the web: the DJ")
-        scheduleApply(dj, artwork: nil)
+        scheduleApply(dj, artwork: nil, sure: true)
     }
 }
 
@@ -3389,9 +3395,9 @@ func startSpin(rate: Double = 1) {
 // Set for a moment after a track went through at once, so the update right
 // behind it is settled the usual way rather than also jumping the queue.
 var debounceRecentlyFired = false
-let djEntryDelay: TimeInterval = 1.0
+let djEntryDelay: TimeInterval = 0.7
 
-func scheduleApply(_ state: NowPlaying?, artwork: CGImage?) {
+func scheduleApply(_ state: NowPlaying?, artwork: CGImage?, sure: Bool = false) {
     applyQueue.async {
         // A pause is the one edge where the debounce below is visible: the disc
         // keeps turning through it, measured at 3 more frames and ~270ms from
@@ -3433,7 +3439,9 @@ func scheduleApply(_ state: NowPlaying?, artwork: CGImage?) {
         // too (2026-12-05), and the headphones flashed up at every change. A
         // real DJ line runs for seconds; the next song inside this wait cancels
         // it like any newer update.
-        let entersDJ = state?.source == .dj && lastApplied?.source != .dj
+        // `sure` is the DJ read from its unreadable updates, which only a
+        // real DJ line sends: that one goes at once.
+        let entersDJ = !sure && state?.source == .dj && lastApplied?.source != .dj
         let delay = entersDJ ? djEntryDelay : (leading && !debounceRecentlyFired ? 0 : 0.08)
         applyQueue.asyncAfter(deadline: .now() + delay, execute: work)
         debounceRecentlyFired = leading
@@ -4128,7 +4136,12 @@ func handleLine(_ line: String) {
     }
     if debugPauseHide, lastTracedTitle != parsed.0.title || lastTracedSource != parsed.0.source || lastTracedArt != (parsed.1 != nil) {
         lastTracedTitle = parsed.0.title; lastTracedSource = parsed.0.source; lastTracedArt = parsed.1 != nil
-        tracePause("payload: source \(parsed.0.source) art \(parsed.1 != nil) title-length \(parsed.0.title.count)")
+        let rawTitle = payload["title"] as? String ?? ""
+        tracePause("payload: source \(parsed.0.source) art \(parsed.1 != nil) title-length \(parsed.0.title.count)"
+                   + " page-title \(rawTitle.hasPrefix("Spotify"))"
+                   + " artist-empty \((payload["artist"] as? String ?? "").isEmpty)"
+                   + " album-empty \((payload["album"] as? String ?? "").isEmpty)"
+                   + " duration \(payload["duration"].map { "\($0)" } ?? "none")")
     }
     scheduleApply(parsed.0, artwork: parsed.1)
     confirmSpotifySource(payload, drawn: parsed.0)
@@ -5035,8 +5048,14 @@ func selfTest() -> Int {
     } else { expect(false, "DJ and song payloads parse") }
     expect(!isSpotifyDJ(webDJ.merging(["artist": "Spotify"]) { _, new in new }),
            "a page-titled payload with an artist is not the DJ")
-    expect(!isSpotifyDJ(webDJ.merging(["title": "Spotify Wrapped: the story"]) { _, new in new }),
-           "a title that only starts with the word Spotify is not the DJ")
+    expect(!isSpotifyDJ(webDJ.merging(["title": "Spotify Wrapped: the story", "bundleIdentifier": "com.brave.browser"]) { _, new in new }),
+           "a title that only starts with the word Spotify is not the DJ in a browser without Spotify")
+    rememberMusicService(.spotifyWeb, for: "com.brave.browser")
+    expect(isSpotifyDJ(webDJ.merging(["title": "A line the DJ says, with any title at all", "bundleIdentifier": "com.brave.browser",
+                                      "duration": NSNull()]) { _, new in new }),
+           "in a Spotify browser, no artist and no album is the DJ whatever the title (measured 2026-12-05)")
+    expect(!isSpotifyDJ(webSong.merging(["bundleIdentifier": "com.brave.browser"]) { _, new in new }),
+           "a Spotify song in that browser is still a song")
     expect(!isSpotifyDJ(webDJ.merging(["title": "Spotify - Company Info", "duration": 312.0]) { _, new in new }),
            "a long untagged clip under a Spotify page title is not the DJ")
     expect(!isSpotifyDJ(webDJ.merging(["bundleIdentifier": "com.apple.Music"]) { _, new in new }),
