@@ -2498,8 +2498,8 @@ func setTrackChrome(_ amount: CGFloat, state: NowPlaying) {
 // transitions weight them: leaving should get out of the way, arriving is the
 // part that is looked at. When only the cover changed the text stays put and
 // only the cover moves.
-let trackLeaveDuration: TimeInterval = 0.12
-let trackArriveDuration: TimeInterval = 0.22
+let trackLeaveDuration: TimeInterval = 0.09
+let trackArriveDuration: TimeInterval = 0.18
 // Points the text travels. Enough to read as movement, not enough to read as
 // the text going anywhere.
 let trackLift: CGFloat = 3
@@ -3395,7 +3395,13 @@ func startSpin(rate: Double = 1) {
 // Set for a moment after a track went through at once, so the update right
 // behind it is settled the usual way rather than also jumping the queue.
 var debounceRecentlyFired = false
+// What the waiting work item will commit, so a repeat of it can be recognised.
+var pendingState: NowPlaying?
+var pendingArtwork: CGImage?
+var pendingSure = false
 let djEntryDelay: TimeInterval = 0.7
+// When the DJ was last read from its unreadable updates (see scheduleApply).
+var sureDJAt = Date.distantPast
 
 func scheduleApply(_ state: NowPlaying?, artwork: CGImage?, sure: Bool = false) {
     applyQueue.async {
@@ -3416,7 +3422,18 @@ func scheduleApply(_ state: NowPlaying?, artwork: CGImage?, sure: Bool = false) 
             stopSpin()
             parkDiscFrame(for: state.source)
         }
+        // The same update again while it is still waiting (Spotify sends the
+        // DJ's four or five times within 60 ms) keeps its place: cancelling and
+        // rescheduling it pushed the change back by the debounce each time.
+        if let pending = pendingWorkItem, !pending.isCancelled, pendingState == state, state != nil,
+           !(sure && !pendingSure) {
+            if artwork != nil { pendingArtwork = artwork }
+            return
+        }
         pendingWorkItem?.cancel()
+        pendingState = state
+        pendingArtwork = artwork
+        pendingSure = sure
         let work = DispatchWorkItem {
             // A call owns the pill for its length; what Now Playing says
             // meanwhile is kept for when it ends (mediacall.swift).
@@ -3424,7 +3441,8 @@ func scheduleApply(_ state: NowPlaying?, artwork: CGImage?, sure: Bool = false) 
                 heldPayload = (state, artwork)
                 return
             }
-            currentArtwork = artwork
+            currentArtwork = pendingArtwork ?? artwork
+            pendingWorkItem = nil
             commit(state)
         }
         pendingWorkItem = work
@@ -3441,7 +3459,11 @@ func scheduleApply(_ state: NowPlaying?, artwork: CGImage?, sure: Bool = false) 
         // it like any newer update.
         // `sure` is the DJ read from its unreadable updates, which only a
         // real DJ line sends: that one goes at once.
-        let entersDJ = !sure && state?.source == .dj && lastApplied?.source != .dj
+        // The readable copy right behind it must not put the wait back: it
+        // used to cancel the sure one and hold the headphones for a second.
+        if sure { sureDJAt = Date() }
+        let sureLately = Date().timeIntervalSince(sureDJAt) < 2
+        let entersDJ = !sure && !sureLately && state?.source == .dj && lastApplied?.source != .dj
         let delay = entersDJ ? djEntryDelay : (leading && !debounceRecentlyFired ? 0 : 0.08)
         applyQueue.asyncAfter(deadline: .now() + delay, execute: work)
         debounceRecentlyFired = leading
@@ -4143,7 +4165,10 @@ func handleLine(_ line: String) {
                    + " album-empty \((payload["album"] as? String ?? "").isEmpty)"
                    + " duration \(payload["duration"].map { "\($0)" } ?? "none")")
     }
-    scheduleApply(parsed.0, artwork: parsed.1)
+    // A DJ update that says how long its line is (seconds) is a real line; the
+    // half-second page title between two songs never carries a length.
+    let lineLength = (payload["duration"] as? Double) ?? (payload["duration"] as? NSNumber)?.doubleValue ?? 0
+    scheduleApply(parsed.0, artwork: parsed.1, sure: parsed.0.source == .dj && lineLength > 0)
     confirmSpotifySource(payload, drawn: parsed.0)
     confirmWebSource(payload, drawn: parsed.0, artwork: parsed.1)
 }

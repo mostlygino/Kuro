@@ -274,6 +274,11 @@ DistributedNotificationCenter.default().addObserver(
     }
 }
 
+// The DJ's icon is drawn ahead, so its first line does not wait on 48 frames.
+DispatchQueue.global(qos: .utility).async {
+    _ = try? renderDiscFrames(image: nil, key: discCacheKey(artworkHash: "", source: .dj), source: .dj)
+}
+
 DispatchQueue.global(qos: .utility).async { startStream() }
 
 // Meetings, which never reach Now Playing: see mediacall.swift.
