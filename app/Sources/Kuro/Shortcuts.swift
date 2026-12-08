@@ -169,6 +169,29 @@ enum Shortcuts {
         return result
     }
 
+    /// The same chord with its cmd swapped for option (alt), modifiers kept in
+    /// order: cmd-shift-3 -> alt-shift-3, cmd-tab -> alt-tab. Nil when there is no
+    /// cmd to swap. The caller checks whether the result is free.
+    static func cmdToOption(for chord: String) -> String? {
+        let parts = chord.split(separator: "-").map(String.init)
+        guard parts.contains("cmd"), let key = parts.last(where: { !allMods.contains($0) }) else { return nil }
+        var mods = parts.filter { allMods.contains($0) && $0 != "cmd" }
+        if !mods.contains("alt") { mods.append("alt") }
+        return self.chord(mods, key)
+    }
+
+    /// The matching function-key chord for a number-key chord, modifiers kept:
+    /// cmd-1 -> cmd-f1, cmd-shift-0 -> cmd-shift-f10. Nil when the base key is
+    /// not a digit. 0 maps to F10, the tenth function key.
+    static func functionKeyChord(for chord: String) -> String? {
+        let parts = chord.split(separator: "-").map(String.init)
+        guard let base = parts.last(where: { !allMods.contains($0) }),
+              base.count == 1, let digit = base.first, digit.isNumber else { return nil }
+        let mods = parts.filter { allMods.contains($0) }
+        let number = digit == "0" ? 10 : Int(String(digit))!
+        return self.chord(mods, "f\(number)")
+    }
+
     /// The one-tap fix: hand every clashing chord back to macOS.
     static func conflictFixes(for bindings: [KuroBinding]) -> [String: String] {
         var fixes: [String: String] = [:]
@@ -345,6 +368,16 @@ struct KuroKeysEditor: View {
                        "The same, but moves each Kuro action to a free combination instead of dropping it, so you keep screenshots and the app switcher without losing anything.") {
                 giveBack(relocate: true)
             }
+            presetCard("Use Option where macOS uses Cmd",
+                       "Hands the macOS keys back on Cmd and puts Kuro's action on the same key with Option. ⌘⇧3/4/5 become ⌥⇧3/4/5, and ⌘⇥ becomes ⌘⌥⇥ (⌥⇥ is already window switching).",
+                       disabled: !bindings.contains { Shortcuts.macOSName(for: $0.chord) != nil }) {
+                cmdToOption()
+            }
+            presetCard("Number keys to function keys",
+                       "Moves every shortcut on a number key to the matching function key, modifiers kept (⌘1 becomes ⌘F1, ⌘0 becomes ⌘F10). Frees the number row for other apps.",
+                       disabled: !bindings.contains { Shortcuts.functionKeyChord(for: $0.chord) != nil }) {
+                numbersToFunctionKeys()
+            }
             presetCard("Back to Kuro's defaults", "Clears every change you made here.", disabled: overrides.isEmpty) {
                 overrides = [:]
             }
@@ -458,6 +491,48 @@ struct KuroKeysEditor: View {
             } else {
                 next[binding.chord] = "off"
             }
+        }
+        withAnimation(Kuro.spring) { overrides = next }
+    }
+
+    /// Put each macOS-clashing Kuro action on an Option chord: swap cmd for
+    /// option where that lands on a free key, otherwise add option. The original
+    /// cmd chords go back to macOS.
+    private func cmdToOption() {
+        var next = overrides
+        func used() -> Set<String> {
+            var set: Set<String> = []
+            for binding in bindings {
+                let override = next[binding.chord]
+                if override == "off" { continue }
+                set.insert(Shortcuts.normalize(override ?? binding.chord))
+            }
+            return set
+        }
+        for binding in bindings where Shortcuts.macOSName(for: binding.chord) != nil {
+            func isFree(_ candidate: String) -> Bool {
+                let taken = used().subtracting([Shortcuts.normalize(binding.chord)])
+                return !taken.contains(Shortcuts.normalize(candidate)) && Shortcuts.macOSName(for: candidate) == nil
+            }
+            if let swap = Shortcuts.cmdToOption(for: binding.chord), isFree(swap) {
+                next[binding.chord] = swap
+            } else if let add = Shortcuts.candidates(for: binding.chord)
+                .first(where: { $0.contains("alt") && isFree($0) }) {
+                next[binding.chord] = add
+            } else if let free = Shortcuts.candidates(for: binding.chord).first(where: isFree) {
+                next[binding.chord] = free
+            } else {
+                next[binding.chord] = "off"
+            }
+        }
+        withAnimation(Kuro.spring) { overrides = next }
+    }
+
+    /// Put every number-key binding on the matching function key, modifiers kept.
+    private func numbersToFunctionKeys() {
+        var next = overrides
+        for binding in bindings {
+            if let fkey = Shortcuts.functionKeyChord(for: binding.chord) { next[binding.chord] = fkey }
         }
         withAnimation(Kuro.spring) { overrides = next }
     }
