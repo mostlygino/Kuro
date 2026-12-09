@@ -3,6 +3,9 @@
 # Called by assets/menubarwatch as `menubar_reveal.sh on <strip-height>` when the
 # native menu bar reveals, and `off` when it hides again.
 #
+#   menubar_reveal.sh --self-test   every item sketchybarrc puts on the bar is
+#                                   accounted for below (no bar needed)
+#
 # Both pills sit exactly under the menu bar's own content, the left one beneath
 # the Apple and app menus and the right one beneath the status icons, so both
 # have to clear out. What is left behind is a frosted pane for the real menu bar
@@ -14,14 +17,16 @@
 # pointer is on. That last part is why the height is an argument rather than a
 # constant. Guessing it is what made the old blur hang below the menu bar.
 #
-# `media` is the only item whose text lives in `icon`, so it needs an explicit
-# toggle; everything else draws through `label` and is covered by the blanket
-# selector. `media_wave` and `claude` are further explicit cases because they
-# draw a background image instead of text, and an image is not a label: left to
-# the blanket selector they are the one thing still floating over the revealed
-# menu bar, on top of the real status icons. `claude` also has a popup, which has
-# to be shut rather than hidden; a popup left open belongs to an item that is no
-# longer on screen. `media_artist` is a label item; the clock's card is shut like the badges'.
+# What has to clear out is everything that draws, and a bar item draws in one of
+# three ways: its label (all of them, by one pattern), its background and image
+# (the badges, the cover, the pills, the workspace chips), or its icon (the app
+# icon, the agents' bot and bubble, the agent chip, the title). This was a hand
+# list of items until 2026-12-09, and the badges and pill added after it (the
+# crown, the agents pill) and the app icon kept floating over the real menu bar.
+# So the badges come from BADGE_ORDER, the list the bar itself is built from, the
+# pills from one pattern, and --self-test fails for any item sketchybarrc adds
+# that neither list accounts for. Every card is shut, not hidden: a card left open
+# belongs to an item that is no longer on screen.
 #
 # blur_radius is deliberately not touched here; sketchybarrc leaves it on
 # permanently. Toggling it caused an intermittent white flash. The pane appears
@@ -29,53 +34,88 @@
 #
 # Nothing here has to care about the notch. The bar sits at the same y on every
 # display; only the media items' `position` differs, and that is not touched by
-# the reveal. An earlier revision rode `notch_offset` on the built-in, which
-# this script did have to zero and restore, because that offset stacks on top of
-# y_offset rather than replacing it.
+# the reveal.
+
+PLUGINS="${0:A:h}"
+source "$PLUGINS/badge_chain.sh"   # BADGE_ORDER
+
+# Background and image: the badges and the two images in the media pill.
+IMAGE_ITEMS=("${BADGE_ORDER[@]}" media_disc media_wave)
+# Icon: the title (`media` draws its text there), the agents' marks, and per
+# display the app icon and the agent chip.
+ICON_ITEMS=(media agents agents_ask '/front_app\..*/' '/workspace\.agent\..*/')
+# Background only: the pills (every bracket is a pill) and the workspace chips.
+FILL_ITEMS=('/.*_pill/' '/workspace\..*/')
+# Draw nothing but a label, or nothing at all: spacers and watchers.
+QUIET_ITEMS=(left_pad pill_gap badge_gap agents_gap clock media_sep media_artist
+             aerospace_sync display_settle bar_health)
+
+covered() {
+  local name="$1" rule
+  for rule in "${IMAGE_ITEMS[@]}" "${ICON_ITEMS[@]}" "${FILL_ITEMS[@]}" "${QUIET_ITEMS[@]}"; do
+    if [[ "$rule" == /*/ ]]; then
+      [[ "$name" =~ "^${rule:1:-1}\$" ]] && return 0
+    else
+      [[ "$name" == "$rule" ]] && return 0
+    fi
+  done
+  return 1
+}
+
+if [[ "$1" == --self-test ]]; then
+  failures=0
+  rc="${0:A:h:h}/sketchybarrc"
+  # Every item on the bar itself (not in a card): `--add item|bracket NAME`, a
+  # variable in the name standing for any value.
+  for name in ${(f)"$({ /usr/bin/grep -oE -- '--add item "?[A-Za-z0-9_.$]+"? (left|right|center|q|e)' "$rc"
+                       /usr/bin/grep -oE -- '--add bracket "?[A-Za-z0-9_.$]+"?' "$rc"; } \
+                      | /usr/bin/awk '{ gsub(/"/, "", $3); print $3 }' | /usr/bin/sed 's/\$[A-Za-z_]*/1/g' | sort -u)"}; do
+    covered "$name" || { print -u2 "menubar_reveal: self-test failed: $name is on the bar but not accounted for"; (( failures++ )); }
+  done
+  for b in "${BADGE_ORDER[@]}"; do
+    covered "$b" || { print -u2 "menubar_reveal: self-test failed: badge $b not hidden"; (( failures++ )); }
+  done
+  covered agents_pill && covered front_app.2 && covered workspace.agent.3 \
+    || { print -u2 "menubar_reveal: self-test failed: the 2026-12-09 floaters"; (( failures++ )); }
+  exit $(( failures > 0 ))
+fi
 
 source "$CONFIG_DIR/colors.sh"
-
 STRIP_HEIGHT=${2:-38}
+
+# Named items only when they exist: a badge that is off was never made, and
+# setting a missing item is an error.
+present=" $(sketchybar --query bar 2>/dev/null | /usr/bin/python3 -I -c '
+import json, sys
+try:
+    print(" ".join(json.load(sys.stdin).get("items", [])))
+except Exception:
+    pass
+') "
+
+# hide|show: the --set arguments for every visual, off or on.
+visuals() {
+  local onoff=$([[ "$1" == show ]] && print on || print off) rule args=()
+  for rule in "${IMAGE_ITEMS[@]}"; do
+    [[ "$present" == *" $rule "* ]] && args+=(--set "$rule" background.drawing=$onoff background.image.drawing=$onoff)
+  done
+  for rule in "${ICON_ITEMS[@]}"; do
+    [[ "$rule" == /*/ || "$present" == *" $rule "* ]] && args+=(--set "$rule" icon.drawing=$onoff)
+  done
+  for rule in "${FILL_ITEMS[@]}"; do args+=(--set "$rule" background.drawing=$onoff); done
+  print -rl -- "${args[@]}"
+}
 
 # Pills are hidden before the bar is resized, and shown again only after it has
 # been put back, so a stretched full-width pill can never be on screen.
 if [[ "$1" == "on" ]]; then
   sketchybar \
-    --set '/.*/' label.drawing=off \
-    --set media icon.drawing=off \
-    --set media_disc background.drawing=off background.image.drawing=off \
-    --set media_wave background.drawing=off background.image.drawing=off \
-    --set claude background.drawing=off background.image.drawing=off popup.drawing=off \
-    --set wifi background.drawing=off background.image.drawing=off popup.drawing=off \
-    --set orbstack background.drawing=off background.image.drawing=off popup.drawing=off \
-    --set tailscale background.drawing=off background.image.drawing=off popup.drawing=off \
-    --set battery background.drawing=off background.image.drawing=off popup.drawing=off \
-    --set vitals background.drawing=off background.image.drawing=off popup.drawing=off \
-    --set caffeinate background.drawing=off background.image.drawing=off popup.drawing=off \
-    --set clock popup.drawing=off \
-    --set left_pill background.drawing=off \
-    --set media_pill background.drawing=off popup.drawing=off \
-    --set right_pill background.drawing=off \
-    --set badge_pill background.drawing=off \
-    --set '/workspace\..*/' background.drawing=off \
+    --set '/.*/' label.drawing=off popup.drawing=off \
+    "${(@f)$(visuals hide)}" \
     --bar margin=0 y_offset=0 height="$STRIP_HEIGHT" color="$HOVER_BAR_COLOR"
 else
   sketchybar \
     --bar margin=10 y_offset=6 height="$BAR_HEIGHT" color="$TRANSPARENT" \
     --set '/.*/' label.drawing=on \
-    --set media icon.drawing=on \
-    --set media_disc background.drawing=on background.image.drawing=on \
-    --set media_wave background.drawing=on background.image.drawing=on \
-    --set claude background.drawing=on background.image.drawing=on \
-    --set wifi background.drawing=on background.image.drawing=on \
-    --set orbstack background.drawing=on background.image.drawing=on \
-    --set tailscale background.drawing=on background.image.drawing=on \
-    --set battery background.drawing=on background.image.drawing=on \
-    --set vitals background.drawing=on background.image.drawing=on \
-    --set caffeinate background.drawing=on background.image.drawing=on \
-    --set left_pill background.drawing=on \
-    --set media_pill background.drawing=on \
-    --set right_pill background.drawing=on \
-    --set badge_pill background.drawing=on \
-    --set '/workspace\..*/' background.drawing=on
+    "${(@f)$(visuals show)}"
 fi

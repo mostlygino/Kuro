@@ -34,6 +34,7 @@ python3 -I sketchybar/plugins/agents.py --self-test || fail "agents.py --self-te
 zsh sketchybar/plugins/badge_chain.sh --self-test || fail "badge_chain.sh --self-test"
 zsh sketchybar/plugins/caffeinate.sh --self-test || fail "caffeinate.sh --self-test"
 zsh sketchybar/plugins/screen_split.sh --self-test || fail "screen_split.sh --self-test"
+zsh sketchybar/plugins/menubar_reveal.sh --self-test || fail "menubar_reveal.sh --self-test"
 
 step "Swift helpers compile"
 for f in $ASSETS/*.swift; do
