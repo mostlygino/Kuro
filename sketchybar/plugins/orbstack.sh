@@ -76,11 +76,15 @@ render_mark() {
 BADGE_CHAIN="${0:A:h}/badge_chain.sh"
 badge_shown() {
   local file="$CACHE_DIR/shown"
+  # The crown to its left measures from the next badge that shows. Applied on
+  # every poll, not only on a change: an apply that was lost or overtaken
+  # (a reload, a wake, two polls at once) left the crown with OrbStack's other
+  # spacing for good, since the cached state no longer changed (2026-12-10).
+  # badge_chain.sh only sends what the bar does not already show.
+  "$BADGE_CHAIN" apply $([[ "$1" == off ]] && print orbstack)
   [[ -r "$file" && "$(<"$file")" == "$1" ]] && return
   mkdir -p "$CACHE_DIR" && print -r -- "$1" > "$file"
-  # The crown to its left now measures from the next badge that shows, then
-  # the agents spacer from the crown.
-  "$BADGE_CHAIN" apply $([[ "$1" == off ]] && print orbstack)
+  # Then the agents spacer from the crown, once per change.
   sketchybar --trigger badges_moved 2>/dev/null
 }
 

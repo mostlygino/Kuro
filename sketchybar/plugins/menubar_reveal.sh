@@ -75,6 +75,13 @@ if [[ "$1" == --self-test ]]; then
   for b in "${BADGE_ORDER[@]}"; do
     covered "$b" || { print -u2 "menubar_reveal: self-test failed: badge $b not hidden"; (( failures++ )); }
   done
+  # The badge chain owns the badges' spacing (badge_chain.sh): neither the
+  # reveal nor the crown's status change may write it, or the crown comes back
+  # uncentred after the menu bar or a change of role (2026-12-10).
+  for f in "${0:A:h}/menubar_reveal.sh" "${0:A:h}/pim.py"; do
+    /usr/bin/grep -qE "padd""ing_(left|right)|[^.]wid""th=" "$f" \
+      && { print -u2 "menubar_reveal: self-test failed: ${f:t} writes the badges' spacing"; (( failures++ )); }
+  done
   covered agents_pill && covered front_app.2 && covered workspace.agent.3 \
     || { print -u2 "menubar_reveal: self-test failed: the 2026-12-09 floaters"; (( failures++ )); }
   exit $(( failures > 0 ))
